@@ -4,9 +4,8 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "dist", "run_worker_first": ["/api/*"] },
-  // Au premier déploiement, wrangler crée la base et complète "database_id" ici.
   "d1_databases": [
-    { "binding": "DB", "database_name": "firecamp", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "firecamp", "database_id": "69c23739-3fea-48ba-b5c5-25562fa85eb0", "migrations_dir": "migrations" }
   ],
   "ratelimits": [
     { "name": "AUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }

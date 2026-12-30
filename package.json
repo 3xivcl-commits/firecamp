@@ -10,7 +10,8 @@
     "db:local": "wrangler d1 migrations apply firecamp --local",
     "db:demo": "wrangler d1 execute firecamp --local --file scripts/demo.sql",
     "db:remote": "wrangler d1 migrations apply firecamp --remote",
-    "deploy": "npm run build && npm run db:remote && wrangler deploy"
+    "deploy": "npm run build && npm run db:remote && wrangler deploy",
+    "deploy:embed": "npm run build && npm run db:remote && node scripts/embed.mjs && wrangler deploy -c .embed/wrangler.json"
   },
   "dependencies": {
     "@fontsource-variable/gabarito": "^6.0.0",

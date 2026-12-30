@@ -19,7 +19,9 @@ npm run check && npm test
 
 ## Mettre en ligne
 
-Sur Cloudflare (Workers et base D1), une fois connecté avec `npx wrangler login` : `npm run deploy`.
+Sur Cloudflare (Workers et base D1), une fois connecté avec `npx wrangler login` : `npm run deploy`. Site : https://firecamp.firecamp-paris.workers.dev
+
+Depuis une session cloud où un proxy fournit le jeton Cloudflare, l'envoi des fichiers échoue (401) : utiliser `npm run deploy:embed`.
 
 ## Modération
 
