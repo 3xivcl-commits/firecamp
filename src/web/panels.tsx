@@ -2,9 +2,10 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import {
   CATEGORIES, LIMITS,
-  type Category, type Flame, type FlameDetail, type FlameInput, type Status, type User,
+  type Category, type Flame, type FlameDetail, type FlameInput, type Notice, type Report, type Status, type User,
 } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
+import { enablePush, disablePush, pushState, type PushState } from "./push.ts";
 import { dayLabel, fromInput, hour, toInput, when } from "./time.ts";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -56,7 +57,7 @@ const STATUS: Record<Status, string> = {
   pending: "demande envoyée", accepted: "tu y vas", refused: "demande refusée",
 };
 
-export function Mine(p: { user: User; flames: Flame[]; open(id: string): void; logout(): void }) {
+export function Mine(p: { user: User; flames: Flame[]; notices: Notice[]; open(id: string): void; logout(): void; moderate(): void }) {
   // Rechargé à chaque rafraîchissement : la carte est plafonnée à 500 flammes, pas cette liste.
   const [mine, setMine] = useState<Flame[] | null>(null);
   const [error, setError] = useState("");
@@ -66,6 +67,16 @@ export function Mine(p: { user: User; flames: Flame[]; open(id: string): void; l
   return (
     <>
       <h2>Mes flammes</h2>
+      {p.user.is_admin && <button class="link" onClick={p.moderate}>Voir les signalements</button>}
+      {p.notices.length > 0 && <>
+        <h4>Nouveautés</h4>
+        <ul class="news">{p.notices.slice(0, 8).map((n) => (
+          <li key={n.id}><button class="row" onClick={() => p.open(n.flame_id)}>
+            <span>{n.seen ? n.text : <strong>{n.text}</strong>}<small>{dayLabel(n.created_at)}, {hour(n.created_at)}</small></span>
+          </button></li>
+        ))}</ul>
+      </>}
+      <PushSwitch />
       {error && <p class="error" role="alert">{error}</p>}
       {mine && <>
         <h4>J'organise</h4>
@@ -76,38 +87,158 @@ export function Mine(p: { user: User; flames: Flame[]; open(id: string): void; l
         {joined.length ? <Days flames={joined} open={p.open} note={(f) => STATUS[f.my_status!]} />
           : <p>Choisis une flamme sur la carte et demande à la rejoindre.</p>}
       </>}
+      <Blocked />
       <p class="account">Connecté avec le pseudo <strong>{p.user.name}</strong>. <button class="link" onClick={p.logout}>Se déconnecter</button></p>
     </>
   );
 }
 
+function PushSwitch() {
+  const [state, setState] = useState<PushState | null>(null);
+  const { busy, run, error } = useAction();
+  const look = async () => setState(await pushState());
+  useEffect(() => { look(); }, []);
+  if (!state || state === "none") return null;
+  return (
+    <div class="private">
+      <h3>Notifications</h3>
+      {state === "install" && <p>Sur iPhone, ouvre le menu Partager puis « Sur l'écran d'accueil ». Lance Firecamp depuis cette icône pour activer les notifications.</p>}
+      {state === "denied" && <p>Elles sont bloquées pour ce site. Tu peux les autoriser dans les réglages de ton navigateur.</p>}
+      {state === "on" && <p>Activées sur cet appareil. <button class="link" disabled={busy} onClick={() => run(async () => { await disablePush(); await look(); })}>Désactiver</button></p>}
+      {state === "off" && <>
+        <p>Sois prévenu dès qu'on te répond ou qu'on veut te rejoindre.</p>
+        <div class="actions"><button class="yes" disabled={busy} onClick={() => run(async () => { await enablePush(); await look(); })}>Activer</button></div>
+      </>}
+      {error}
+    </div>
+  );
+}
+
+function Blocked() {
+  const [names, setNames] = useState<string[]>([]);
+  const { busy, run, error } = useAction();
+  const load = async () => setNames(await api<string[]>("GET", "/blocks"));
+  useEffect(() => { load().catch(() => {}); }, []);
+  if (!names.length) return null;
+  return <><h4>Personnes bloquées</h4>{error}<ul>{names.map((n) => (
+    <li key={n}>{n} <button class="link" disabled={busy} onClick={() => run(async () => { await api("DELETE", `/blocks/${encodeURIComponent(n)}`); await load(); })}>Débloquer</button></li>
+  ))}</ul></>;
+}
+
+/* ---------- Modération ---------- */
+
+export function Moderation({ changed }: { changed(): void }) {
+  const [reports, setReports] = useState<Report[] | null>(null);
+  const [sure, setSure] = useState("");
+  const { busy, run, error } = useAction();
+  const load = async () => setReports(await api<Report[]>("GET", "/admin/reports"));
+  useEffect(() => { run(load); }, []);
+  const act = (id: string, action: string) => run(async () => { await api("POST", `/admin/reports/${id}`, { action }); setSure(""); await load(); changed(); });
+  return <>
+    <h2>Signalements</h2>
+    {error}
+    {reports?.length === 0 && <p>Rien à traiter.</p>}
+    <ul class="requests">{reports?.map((r) => (
+      <li key={r.id}>
+        <p><strong>{r.name}</strong> <small>{r.flame_id ? `pour la flamme « ${r.flame_title} »` : "en tant que personne"}, signalé par {r.reporter}</small></p>
+        <p class="text">{r.reason}</p>
+        {r.flame_id && <a class="link" href={`#flamme=${r.flame_id}`}>Voir la flamme</a>}
+        <div class="actions">
+          {sure === r.id ? <>
+            <button class="danger" disabled={busy} onClick={() => act(r.id, "ban")}>Suspendre {r.name}</button>
+            <button onClick={() => setSure("")}>Annuler</button>
+          </> : <>
+            <button disabled={busy} onClick={() => act(r.id, "ignore")}>Ignorer</button>
+            {r.flame_id && <button disabled={busy} onClick={() => act(r.id, "remove")}>Éteindre</button>}
+            <button disabled={busy} onClick={() => setSure(r.id)}>Suspendre</button>
+          </>}
+        </div>
+      </li>
+    ))}</ul>
+  </>;
+}
+
+/** Signaler ou bloquer quelqu'un, depuis sa flamme ou sa demande. */
+function Safety(p: { name: string; flameId?: string; user: User | null; login(): void; expired(e: unknown): void; toast(m: string): void; blocked(): void }) {
+  const [mode, setMode] = useState<"" | "report" | "block">("");
+  const { busy, run, error } = useAction(p.expired);
+  const ask = (m: "report" | "block") => (p.user ? setMode(m) : p.login());
+  const id = `reason-${p.name}`;
+  if (mode === "report") return (
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      const reason = new FormData(e.currentTarget).get("reason");
+      run(async () => { await api("POST", "/reports", { name: p.name, flame_id: p.flameId, reason }); setMode(""); p.toast("Merci, le signalement est envoyé."); });
+    }}>
+      <Field label={p.flameId ? "Quel est le problème avec cette flamme ?" : `Quel est le problème avec ${p.name} ?`} id={id} hint="En cas de danger immédiat, appelle le 17 ou le 112.">
+        <textarea id={id} name="reason" required minLength={3} maxLength={LIMITS.reason} rows={3} />
+      </Field>
+      {error}
+      <div class="actions"><button class="danger" disabled={busy}>Signaler</button><button type="button" onClick={() => setMode("")}>Annuler</button></div>
+    </form>
+  );
+  if (mode === "block") return (
+    <div class="confirm">
+      <p>Bloquer {p.name} ? Vous ne verrez plus vos flammes respectives et vos demandes seront effacées. Cette personne ne sera pas prévenue.</p>
+      {error}
+      <div class="actions">
+        <button class="danger" disabled={busy} onClick={() => run(async () => { await api("POST", "/blocks", { name: p.name }); setMode(""); p.toast(`${p.name} est bloqué.`); p.blocked(); })}>Bloquer</button>
+        <button onClick={() => setMode("")}>Annuler</button>
+      </div>
+    </div>
+  );
+  return <p class="safety"><button class="link" onClick={() => ask("report")}>Signaler</button><button class="link" onClick={() => ask("block")}>Bloquer {p.name}</button></p>;
+}
+
 /* ---------- Connexion ---------- */
 
-export function Auth({ done }: { done(u: User): void }) {
-  const [signup, setSignup] = useState(true);
+const AUTH = {
+  signup: { title: "Créer un compte", intro: "Il faut un compte pour poser une flamme ou en rejoindre une.", button: "Créer mon compte" },
+  login: { title: "Se connecter", intro: "Content de te revoir.", button: "Me connecter" },
+  recover: { title: "Mot de passe oublié", intro: "Utilise le code de secours reçu à la création de ton compte.", button: "Changer mon mot de passe" },
+};
+
+export function Auth({ done }: { done(u: User, code?: string): void }) {
+  const [mode, setMode] = useState<keyof typeof AUTH>("signup");
   const { busy, run, error, setError } = useAction();
+  const go = (m: keyof typeof AUTH) => { setMode(m); setError(""); };
+  const fresh = mode !== "login";
   return (
     <form onSubmit={(e) => {
       e.preventDefault();
       const d = Object.fromEntries(new FormData(e.currentTarget));
-      run(async () => done(await api<User>("POST", signup ? "/signup" : "/login", d)));
+      run(async () => { const { code, ...u } = await api<User & { code?: string }>("POST", `/${mode}`, d); done(u, code); });
     }}>
-      <h2>{signup ? "Créer un compte" : "Se connecter"}</h2>
-      <p>Il faut un compte pour poser une flamme ou en rejoindre une.</p>
-      <Field label="Pseudo" id="name" hint={signup ? "Visible par tout le monde." : undefined}>
+      <h2>{AUTH[mode].title}</h2>
+      <p>{AUTH[mode].intro}</p>
+      <Field label="Pseudo" id="name" hint={mode === "signup" ? "Visible par tout le monde." : undefined}>
         <input id="name" name="name" required minLength={3} maxLength={20} autocomplete="username" autocapitalize="none" />
       </Field>
-      <Field label="Mot de passe" id="password" hint={signup ? "8 caractères minimum. Note-le bien : on ne peut pas encore le réinitialiser." : undefined}>
-        <input id="password" name="password" type="password" required minLength={signup ? 8 : 1} maxLength={200}
-          autocomplete={signup ? "new-password" : "current-password"} />
+      {mode === "recover" && <Field label="Code de secours" id="code">
+        <input id="code" name="code" required maxLength={60} autocomplete="off" autocapitalize="characters" spellcheck={false} />
+      </Field>}
+      <Field label={mode === "recover" ? "Nouveau mot de passe" : "Mot de passe"} id="password" hint={fresh ? "8 caractères minimum." : undefined}>
+        <input id="password" name="password" type="password" required minLength={fresh ? 8 : 1} maxLength={200}
+          autocomplete={fresh ? "new-password" : "current-password"} />
       </Field>
       {error}
-      <button class="primary" disabled={busy}>{signup ? "Créer mon compte" : "Me connecter"}</button>
-      <button type="button" class="link" onClick={() => { setSignup(!signup); setError(""); }}>
-        {signup ? "J'ai déjà un compte" : "Je n'ai pas de compte"}
-      </button>
+      <button class="primary" disabled={busy}>{AUTH[mode].button}</button>
+      {mode !== "login" && <button type="button" class="link" onClick={() => go("login")}>J'ai déjà un compte</button>}
+      {mode === "login" && <button type="button" class="link" onClick={() => go("recover")}>Mot de passe oublié</button>}
+      {mode !== "signup" && <button type="button" class="link" onClick={() => go("signup")}>Je n'ai pas de compte</button>}
     </form>
   );
+}
+
+export function RecoveryCode({ code, next }: { code: string; next(): void }) {
+  const [copied, setCopied] = useState(false);
+  return <>
+    <h2>Garde ce code</h2>
+    <p>C'est le seul moyen de retrouver ton compte si tu oublies ton mot de passe. Il ne sera plus affiché.</p>
+    <p class="code">{code}</p>
+    <div class="actions"><button onClick={() => navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? "Copié" : "Copier le code"}</button></div>
+    <button class="primary" onClick={next}>Je l'ai noté</button>
+  </>;
 }
 
 function Field(p: { label: string; id: string; hint?: string; children: ComponentChildren }) {
@@ -118,7 +249,7 @@ function Field(p: { label: string; id: string; hint?: string; children: Componen
 
 type DetailProps = {
   id: string; version: unknown; user: User | null;
-  login(): void; edit(f: FlameDetail): void; gone(): void; changed(): Promise<void>;
+  login(): void; close(): void; edit(f: FlameDetail): void; gone(): void; changed(): Promise<void>;
   expired(e: unknown): void; toast(m: string): void;
 };
 
@@ -181,6 +312,7 @@ export function Detail(p: DetailProps) {
                   {r.status !== "accepted" && <button class="yes" disabled={busy || full} onClick={() => act("PUT", `/requests/${r.user_id}`, { status: "accepted" })}>Accepter</button>}
                   {r.status !== "refused" && <button disabled={busy} onClick={() => act("PUT", `/requests/${r.user_id}`, { status: "refused" })}>{r.status === "accepted" ? "Retirer" : "Refuser"}</button>}
                 </div>}
+                <Safety name={r.name} user={p.user} login={p.login} expired={p.expired} toast={p.toast} blocked={p.changed} />
               </li>
             ))}
           </ul>
@@ -215,6 +347,8 @@ export function Detail(p: DetailProps) {
         ) : <button class="primary" onClick={() => (p.user ? setAsking(true) : p.login())}>Demander à rejoindre</button>}
 
       {!over && <button class="link" onClick={share}>Partager cette flamme</button>}
+      {!f.is_host && <Safety name={f.host} flameId={f.id} user={p.user} login={p.login} expired={p.expired} toast={p.toast}
+        blocked={() => { p.close(); p.changed(); }} />}
     </>
   );
 }

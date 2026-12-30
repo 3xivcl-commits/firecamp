@@ -14,10 +14,14 @@ export const CATEGORIES = {
 } as const;
 export type Category = keyof typeof CATEGORIES;
 
-export const LIMITS = { title: 70, description: 1000, privateInfo: 500, message: 300, places: 100, hours: 24 };
+export const LIMITS = { title: 70, description: 1000, privateInfo: 500, message: 300, reason: 500, places: 100, hours: 24 };
 
 export type Status = "pending" | "accepted" | "refused";
-export type User = { id: string; name: string };
+export type User = { id: string; name: string; is_admin?: boolean };
+
+/** "request" : quelqu'un veut venir. Les autres sont de simples nouvelles. */
+export type Notice = { id: string; kind: "request" | "news"; flame_id: string; text: string; seen: boolean; created_at: number };
+export type Report = { id: string; reporter: string; name: string; flame_id: string; flame_title: string; reason: string };
 
 export type Flame = {
   id: string;

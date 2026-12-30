@@ -30,3 +30,12 @@ export async function checkPassword(password: string, stored: string | undefined
 
 export const newToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 export const hashToken = async (t: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)));
+
+/** 20 caractères sans 0/O ni 1/I/L : 97 bits, un simple hachage suffit donc pour le stocker. */
+export function newRecoveryCode() {
+  const abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const out: string[] = [];
+  while (out.length < 20) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 248 && out.length < 20) out.push(abc[b % 31]);
+  return out.join("").replace(/.{5}(?=.)/g, "$&-");
+}
+export const hashRecovery = (code: string) => hashToken(code.toUpperCase().replace(/[^A-Z0-9]/g, ""));

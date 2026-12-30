@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { CATEGORIES, inParis, type Category, type Flame, type FlameDetail, type User } from "../../shared/model.ts";
+import { CATEGORIES, inParis, type Category, type Flame, type FlameDetail, type Notice, type User } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
 import { createMap, type ParisMap } from "./map.ts";
-import { Auth, Detail, FlameForm, FlameList, Mine, type Draft } from "./panels.tsx";
+import { Auth, Detail, FlameForm, FlameList, Mine, Moderation, RecoveryCode, type Draft } from "./panels.tsx";
+import { disablePush, startWorker } from "./push.ts";
 import { DAY, dayKey, isWeekend } from "./time.ts";
 
 type View =
-  | { at: "map" | "list" | "mine" | "placing" }
+  | { at: "map" | "list" | "mine" | "placing" | "moderation" }
+  | { at: "code"; code: string; then: View }
   | { at: "auth"; then: View }
   | { at: "flame"; id: string }
   | { at: "form"; draft: Draft };
@@ -22,6 +24,7 @@ const fromHash = (): View => {
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [flames, setFlames] = useState<Flame[]>([]);
+  const [notices, setNotices] = useState<Notice[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [offline, setOffline] = useState(false);
   const [view, setView] = useState<View>(fromHash);
@@ -42,14 +45,30 @@ export function App() {
 
   useEffect(() => {
     api<User | null>("GET", "/me").then(setUser, () => {});
+    startWorker();
+    const goto = (e: MessageEvent) => { if (typeof e.data === "string") { location.hash = e.data.split("#")[1] ?? ""; refresh(); } };
+    navigator.serviceWorker?.addEventListener("message", goto);
     refresh();
     const tick = () => { if (!document.hidden) refresh(); };
     const t = setInterval(tick, 15_000);
     document.addEventListener("visibilitychange", tick);
     const hash = () => { if (location.hash) setView(fromHash()); };
     addEventListener("hashchange", hash);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); removeEventListener("hashchange", hash); };
+    return () => { clearInterval(t); navigator.serviceWorker?.removeEventListener("message", goto); document.removeEventListener("visibilitychange", tick); removeEventListener("hashchange", hash); };
   }, []);
+
+  // Mêmes moments que la carte : au chargement, toutes les 15 s et après chaque action.
+  useEffect(() => {
+    if (!user) return setNotices([]);
+    let live = true;
+    api<Notice[]>("GET", "/notifications").then((n) => { if (live) setNotices(n); }, () => {});
+    return () => { live = false; };
+  }, [user?.id, flames]);
+  // Marquées comme lues en quittant « Mes flammes », pour les voir en gras pendant qu'on y est.
+  useEffect(() => {
+    if (view.at !== "mine") return;
+    return () => { api("POST", "/notifications/seen").then(() => setNotices((ns) => ns.map((n) => ({ ...n, seen: true }))), () => {}); };
+  }, [view.at]);
 
   useEffect(() => {
     if (!toast) return;
@@ -64,7 +83,7 @@ export function App() {
     map.current?.focus(lng, lat);
   };
   handlers.current = {
-    flame: (id) => { if (view.at !== "placing" && view.at !== "form") setView({ at: "flame", id }); },
+    flame: (id) => { if (view.at !== "placing" && view.at !== "form" && view.at !== "code") setView({ at: "flame", id }); },
     point: place,
   };
   useEffect(() => {
@@ -111,7 +130,7 @@ export function App() {
 
   const close = () => setView({ at: "map" });
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && view.at !== "form") close(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && view.at !== "form" && view.at !== "code") close(); };
     addEventListener("keydown", esc);
     return () => removeEventListener("keydown", esc);
   }, [view.at]);
@@ -121,10 +140,11 @@ export function App() {
     if (e instanceof ApiError && e.status === 401) { setUser(null); setView((v) => ({ at: "auth", then: v })); }
   };
   const logout = async () => {
-    try { await api("POST", "/logout"); } catch (e) { return setToast((e as Error).message); }
+    try { await disablePush(); await api("POST", "/logout"); } catch (e) { return setToast((e as Error).message); }
     setUser(null); close(); refresh();
   };
-  const pending = flames.reduce((n, f) => n + f.pending, 0);
+  // Demandes à traiter, plus les nouvelles non lues (les demandes y sont déjà comptées).
+  const pending = flames.reduce((n, f) => n + f.pending, 0) + notices.filter((n) => !n.seen && n.kind === "news").length;
   const open = (id: string) => setView({ at: "flame", id });
   const panel = view.at !== "map" && view.at !== "placing";
 
@@ -139,7 +159,7 @@ export function App() {
           <button aria-pressed={view.at === "list"} onClick={() => setView({ at: "list" })}>Liste</button>
           {user ? (
             <button aria-pressed={view.at === "mine"} onClick={() => setView({ at: "mine" })}>
-              Mes flammes{pending > 0 && <b class="badge" aria-label={`${pending} demandes en attente`}>{pending}</b>}
+              Mes flammes{pending > 0 && <b class="badge" aria-label={`${pending} nouveautés`}>{pending}</b>}
             </button>
           ) : (
             <button aria-pressed={view.at === "auth"} onClick={() => setView({ at: "auth", then: { at: "map" } })}>Connexion</button>
@@ -173,16 +193,20 @@ export function App() {
 
       {panel && (
         <aside aria-label="Détails">
-          <button class="close" onClick={close} aria-label="Fermer">
+          {view.at !== "code" && <button class="close" onClick={close} aria-label="Fermer">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" /></svg>
-          </button>
+          </button>}
           {view.at === "list" && <FlameList title="Les flammes de Paris" flames={shown} open={open}
             empty={flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme pour l'instant. Allume la première !"} />}
-          {view.at === "mine" && user && <Mine user={user} flames={flames} open={open} logout={logout} />}
-          {view.at === "auth" && <Auth done={(u) => { setUser(u); setView(view.then); refresh(); }} />}
+          {view.at === "mine" && user && <Mine user={user} flames={flames} notices={notices} open={open} logout={logout}
+            moderate={() => setView({ at: "moderation" })} />}
+          {view.at === "moderation" && user?.is_admin && <Moderation changed={refresh} />}
+          {view.at === "code" && <RecoveryCode code={view.code} next={() => setView(view.then)} />}
+          {view.at === "auth" && <Auth done={(u, code) => { setUser(u); setView(code ? { at: "code", code, then: view.then } : view.then); refresh(); }} />}
           {view.at === "flame" && (
             <Detail key={view.id + (user?.id ?? "")} id={view.id} version={flames} user={user}
               login={() => setView({ at: "auth", then: view })}
+              close={close}
               edit={(f: FlameDetail) => { setView({ at: "form", draft: f }); }}
               gone={() => { close(); refresh(); setToast("Flamme éteinte."); }}
               changed={refresh} expired={expired} toast={setToast} />

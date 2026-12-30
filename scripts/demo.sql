@@ -1,5 +1,5 @@
 -- Données d'exemple, pour la base locale uniquement. Ces comptes n'ont pas de mot de passe valable.
-INSERT OR IGNORE INTO users VALUES
+INSERT OR IGNORE INTO users (id, name, password, created_at) VALUES
  ('demo-1','Exemple_Lina','x',0),('demo-2','Exemple_Sacha','x',0),('demo-3','Exemple_Noor','x',0),('demo-4','Exemple_Max','x',0);
 DELETE FROM flames WHERE id LIKE 'demo-%';
 INSERT INTO flames

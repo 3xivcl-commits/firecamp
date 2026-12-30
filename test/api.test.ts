@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { getPlatformProxy } from "wrangler";
 import { inParis } from "../shared/model.ts";
 import app from "../src/worker/index.ts";
@@ -10,7 +10,7 @@ let env: any;
 beforeAll(async () => {
   proxy = await getPlatformProxy<any>({ persist: false });
   env = { DB: proxy.env.DB };
-  const sql = readFileSync("migrations/0001_init.sql", "utf8").replace(/--.*$/gm, "");
+  const sql = readdirSync("migrations").sort().map((f) => readFileSync(`migrations/${f}`, "utf8")).join("\n").replace(/--.*$/gm, "");
   for (const s of sql.split(";")) if (s.trim()) await env.DB.prepare(s).run();
 });
 afterAll(() => proxy?.dispose());
@@ -33,7 +33,7 @@ async function person() {
   const call = client();
   const { status, data } = await call("POST", "/signup", { name: `user_${++n}`, password: "motdepasse" });
   expect(status).toBe(200);
-  return { call, id: data.id as string, name: data.name as string };
+  return { call, id: data.id as string, name: data.name as string, code: data.code as string };
 }
 const flame = (over = {}) => ({
   title: "Course aux Buttes", category: "sport", description: "8 km", private_info: "code 1234",
@@ -126,4 +126,97 @@ test("modifier et éteindre", async () => {
 test("refuse les envois qui ne sont pas du JSON", async () => {
   const r = await app.request("/api/logout", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" }, env);
   expect(r.status).toBe(415);
+});
+
+test("mot de passe oublié : code à usage unique", async () => {
+  const a = await person();
+  const c = client();
+  const go = (over = {}) => c("POST", "/recover", { name: a.name, code: a.code, password: "nouveau-mdp", ...over });
+  expect((await go({ code: "AAAAA-AAAAA-AAAAA-AAAAA" })).status).toBe(401);
+  expect((await go({ password: "court" })).status).toBe(400);
+  const ok = await go({ code: a.code.toLowerCase().replaceAll("-", " ") });
+  expect(ok.status).toBe(200);
+  expect(ok.data.code).not.toBe(a.code);
+  expect((await go()).status).toBe(401); // déjà utilisé
+  expect((await a.call("GET", "/me")).data).toBe(null); // anciennes sessions fermées
+  expect((await c("POST", "/login", { name: a.name, password: "motdepasse" })).status).toBe(401);
+  expect((await c("POST", "/login", { name: a.name, password: "nouveau-mdp" })).status).toBe(200);
+});
+
+test("bloquer cache dans les deux sens et efface les demandes", async () => {
+  const [host, a] = [await person(), await person()];
+  const { id } = (await host.call("POST", "/flames", flame())).data;
+  await a.call("POST", `/flames/${id}/join`, {});
+  await host.call("POST", "/blocks", { name: a.name });
+  expect((await host.call("GET", "/blocks")).data).toEqual([a.name]);
+  expect((await host.call("GET", `/flames/${id}`)).data.requests).toEqual([]);
+  expect((await a.call("GET", `/flames/${id}`)).status).toBe(404);
+  expect((await a.call("POST", `/flames/${id}/join`, {})).status).toBe(404);
+  const theirs = (await a.call("POST", "/flames", flame())).data.id;
+  expect((await host.call("GET", "/flames")).data.some((f: any) => f.id === theirs)).toBe(false);
+  await host.call("DELETE", `/blocks/${a.name}`);
+  expect((await a.call("GET", `/flames/${id}`)).status).toBe(200);
+});
+
+test("signalements : masquage à 3, puis modération", async () => {
+  const [host, a, b, d, mod] = [await person(), await person(), await person(), await person(), await person()];
+  const { id } = (await host.call("POST", "/flames", flame())).data;
+  const report = (p: typeof a) => p.call("POST", "/reports", { flame_id: id, reason: "Arnaque" });
+  expect((await report(host)).status).toBe(400);
+  expect((await report(a)).status).toBe(201);
+  expect((await report(a)).status).toBe(409);
+  await report(b);
+  expect((await d.call("GET", `/flames/${id}`)).status).toBe(200);
+  await report(d);
+  expect((await d.call("GET", `/flames/${id}`)).status).toBe(404);
+  expect((await host.call("GET", `/flames/${id}`)).status).toBe(200);
+
+  expect((await a.call("GET", "/admin/reports")).status).toBe(403);
+  await env.DB.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").bind(mod.id).run();
+  const list = (await mod.call("GET", "/admin/reports")).data;
+  expect(list).toHaveLength(3);
+  expect((await a.call("POST", `/admin/reports/${list[0].id}`, { action: "ban" })).status).toBe(403);
+  await mod.call("POST", `/admin/reports/${list[0].id}`, { action: "ignore" });
+  expect((await mod.call("GET", "/admin/reports")).data).toEqual([]);
+  expect((await d.call("GET", `/flames/${id}`)).status).toBe(200);
+
+  await a.call("POST", "/reports", { name: host.name, reason: "Insultes" });
+  const [r] = (await mod.call("GET", "/admin/reports")).data;
+  await mod.call("POST", `/admin/reports/${r.id}`, { action: "ban" });
+  expect((await d.call("GET", `/flames/${id}`)).status).toBe(404);
+  expect((await host.call("GET", "/me")).data).toBe(null);
+  expect((await host.call("POST", "/login", { name: host.name, password: "motdepasse" })).status).toBe(403);
+});
+
+test("notifications : liste et envoi signé", async () => {
+  const [host, a] = [await person(), await person()];
+  const { id } = (await host.call("POST", "/flames", flame())).data;
+  for (const endpoint of ["https://evil.example/x", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com.evil.example/x"])
+    expect((await host.call("POST", "/push", { endpoint })).status).toBe(400);
+  const endpoint = "https://fcm.googleapis.com/fcm/send/abc";
+  expect((await host.call("POST", "/push", { endpoint })).status).toBe(200);
+  const key = (await host.call("GET", "/push/key")).data;
+
+  const sent = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 410 }));
+  await a.call("POST", `/flames/${id}/join`, {});
+  expect(sent).toHaveBeenCalledTimes(1);
+  const [url, init] = sent.mock.calls[0] as [string, any];
+  sent.mockRestore();
+  expect(url).toBe(endpoint);
+  const [, jwt, k] = init.headers.Authorization.match(/^vapid t=(.+), k=(.+)$/);
+  expect(k).toBe(key);
+  const [h, p, s] = jwt.split(".");
+  const pub = await crypto.subtle.importKey("raw", Buffer.from(key, "base64url"), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, Buffer.from(s, "base64url"), Buffer.from(`${h}.${p}`))).toBe(true);
+  expect(JSON.parse(Buffer.from(p, "base64url").toString()).aud).toBe("https://fcm.googleapis.com");
+  expect(await env.DB.prepare("SELECT 1 FROM push_subs WHERE endpoint = ?").bind(endpoint).first()).toBe(null); // 410 : oublié
+
+  expect((await host.call("GET", "/notifications")).data).toMatchObject([{ kind: "request", flame_id: id, seen: false }]);
+  await host.call("POST", "/notifications/seen", {});
+  expect((await host.call("GET", "/notifications")).data[0].seen).toBe(true);
+  await host.call("PUT", `/flames/${id}/requests/${a.id}`, { status: "accepted" });
+  await host.call("PUT", `/flames/${id}`, flame({ places: 2, lat: 48.881 }));
+  await host.call("DELETE", `/flames/${id}`);
+  const texts = (await a.call("GET", "/notifications")).data.map((x: any) => x.text).join("|");
+  for (const w of ["tu participes", "a changé", "annulé"]) expect(texts).toContain(w);
 });

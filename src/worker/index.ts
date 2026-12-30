@@ -4,9 +4,10 @@ import { HTTPException } from "hono/http-exception";
 import type { D1Database, RateLimit } from "@cloudflare/workers-types";
 import {
   CATEGORIES, LIMITS, inParis,
-  type Flame, type FlameDetail, type FlameInput, type JoinRequest, type User,
+  type Flame, type FlameDetail, type FlameInput, type JoinRequest, type Notice, type Report, type User,
 } from "../../shared/model.ts";
-import { checkPassword, hashPassword, hashToken, newToken } from "./auth.ts";
+import { checkPassword, hashPassword, hashRecovery, hashToken, newRecoveryCode, newToken } from "./auth.ts";
+import { push, validEndpoint, vapid } from "./push.ts";
 
 type App = { Bindings: { DB: D1Database; AUTH_LIMIT?: RateLimit }; Variables: { user: User | null } };
 type Ctx = Context<App>;
@@ -14,6 +15,8 @@ type Ctx = Context<App>;
 const DAY = 86_400_000;
 const SESSION = 30 * DAY;
 const MAX_ACTIVE = 5;
+/** Une flamme signalée par autant de personnes est masquée en attendant la modération. */
+const HIDE_AFTER = 3;
 const COOKIE = "firecamp";
 
 const app = new Hono<App>().basePath("/api");
@@ -38,7 +41,7 @@ app.use(async (c, next) => {
     "user",
     token
       ? await c.env.DB.prepare(
-          "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
+          "SELECT u.id, u.name, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.banned = 0",
         ).bind(await hashToken(token), Date.now()).first<User>()
       : null,
   );
@@ -62,7 +65,7 @@ function text(v: unknown, label: string, max: number, min = 0): string {
 
 /* ---------- Comptes ---------- */
 
-async function openSession(c: Ctx, user: User) {
+async function openSession(c: Ctx, user: User, extra = {}) {
   const token = newToken();
   const now = Date.now();
   await c.env.DB.batch([
@@ -73,7 +76,7 @@ async function openSession(c: Ctx, user: User) {
     httpOnly: true, sameSite: "Lax", path: "/", maxAge: SESSION / 1000,
     secure: new URL(c.req.url).protocol === "https:",
   });
-  return c.json(user);
+  return c.json({ ...user, ...extra });
 }
 
 async function credentials(c: Ctx) {
@@ -84,25 +87,44 @@ async function credentials(c: Ctx) {
   return { name: text(b.name, "Pseudo", 20), password: typeof b.password === "string" ? b.password.slice(0, 200) : "" };
 }
 
-app.get("/me", (c) => c.json(c.get("user")));
+app.get("/me", (c) => {
+  const u = c.get("user");
+  return c.json(u && { ...u, is_admin: !!u.is_admin });
+});
 
 app.post("/signup", async (c) => {
   const { name, password } = await credentials(c);
   if (!/^[\p{L}\p{N}_.-]{3,20}$/u.test(name)) fail(400, "Pseudo : 3 à 20 lettres, chiffres, points ou tirets.");
   if (password.length < 8) fail(400, "Mot de passe : au moins 8 caractères.");
   const user = { id: crypto.randomUUID(), name };
-  const r = await c.env.DB.prepare("INSERT OR IGNORE INTO users VALUES (?, ?, ?, ?)")
-    .bind(user.id, name, await hashPassword(password), Date.now()).run();
+  const code = newRecoveryCode();
+  const r = await c.env.DB.prepare("INSERT OR IGNORE INTO users (id, name, password, created_at, recovery) VALUES (?, ?, ?, ?, ?)")
+    .bind(user.id, name, await hashPassword(password), Date.now(), await hashRecovery(code)).run();
   if (!r.meta.changes) fail(409, "Ce pseudo est déjà pris.");
-  return openSession(c, user);
+  return openSession(c, user, { code });
 });
 
 app.post("/login", async (c) => {
   const { name, password } = await credentials(c);
-  const row = await c.env.DB.prepare("SELECT id, name, password FROM users WHERE name = ?")
-    .bind(name).first<User & { password: string }>();
+  const row = await c.env.DB.prepare("SELECT id, name, password, is_admin, banned FROM users WHERE name = ?")
+    .bind(name).first<User & { password: string; banned: number }>();
   if (!(await checkPassword(password, row?.password)) || !row) return fail(401, "Pseudo ou mot de passe incorrect.");
-  return openSession(c, { id: row.id, name: row.name });
+  if (row.banned) fail(403, "Ce compte a été suspendu.");
+  return openSession(c, { id: row.id, name: row.name, is_admin: !!row.is_admin });
+});
+
+/** Mot de passe oublié : le code de secours sert une seule fois et ferme toutes les sessions ouvertes. */
+app.post("/recover", async (c) => {
+  const { name, password } = await credentials(c);
+  const old = await hashRecovery(text((await body(c)).code, "Code de secours", 60, 1));
+  if (password.length < 8) fail(400, "Mot de passe : au moins 8 caractères.");
+  const code = newRecoveryCode();
+  const row = await c.env.DB.prepare(
+    "UPDATE users SET password = ?, recovery = ? WHERE name = ? AND recovery = ? AND banned = 0 RETURNING id, name, is_admin",
+  ).bind(await hashPassword(password), await hashRecovery(code), name, old).first<User>();
+  if (!row) return fail(401, "Pseudo ou code de secours incorrect.");
+  await c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id).run();
+  return openSession(c, { ...row, is_admin: !!row.is_admin }, { code });
 });
 
 app.post("/logout", async (c) => {
@@ -123,6 +145,11 @@ const SELECT = `
     CASE WHEN f.host_id = ?1
       THEN (SELECT COUNT(*) FROM requests r WHERE r.flame_id = f.id AND r.status = 'pending') ELSE 0 END AS pending
   FROM flames f JOIN users u ON u.id = f.host_id`;
+
+// Invisible si l'un des deux a bloqué l'autre, ou si trop de personnes l'ont signalée.
+const VISIBLE = `(f.host_id = ?1 OR (
+  NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ?1 AND b.blocked_id = f.host_id) OR (b.blocker_id = f.host_id AND b.blocked_id = ?1))
+  AND (SELECT COUNT(*) FROM reports p WHERE p.flame_id = f.id AND p.handled = 0) < ${HIDE_AFTER}))`;
 
 const clean = <T extends Flame>(f: T): T => ({ ...f, is_host: !!f.is_host });
 
@@ -148,14 +175,14 @@ async function flameInput(c: Ctx): Promise<FlameInput> {
 }
 
 app.get("/flames", async (c) => {
-  const { results } = await c.env.DB.prepare(`${SELECT} WHERE f.ends_at > ?2 ORDER BY f.starts_at LIMIT 500`)
+  const { results } = await c.env.DB.prepare(`${SELECT} WHERE f.ends_at > ?2 AND ${VISIBLE} ORDER BY f.starts_at LIMIT 500`)
     .bind(c.get("user")?.id ?? "", Date.now()).all<Flame>();
   return c.json(results.map(clean));
 });
 
 app.get("/mine", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `${SELECT} WHERE f.ends_at > ?2 AND (f.host_id = ?1
+    `${SELECT} WHERE f.ends_at > ?2 AND ${VISIBLE} AND (f.host_id = ?1
        OR EXISTS (SELECT 1 FROM requests r WHERE r.flame_id = f.id AND r.user_id = ?1)) ORDER BY f.starts_at`,
   ).bind(me(c).id, Date.now()).all<Flame>();
   return c.json(results.map(clean));
@@ -163,7 +190,7 @@ app.get("/mine", async (c) => {
 
 app.get("/flames/:id", async (c) => {
   const id = c.req.param("id");
-  const row = await c.env.DB.prepare(`${SELECT} WHERE f.id = ?2`).bind(c.get("user")?.id ?? "", id).first<Flame>();
+  const row = await c.env.DB.prepare(`${SELECT} WHERE f.id = ?2 AND ${VISIBLE}`).bind(c.get("user")?.id ?? "", id).first<Flame>();
   if (!row) return fail(404, "Cette flamme s'est éteinte.");
   const detail: FlameDetail = { ...clean(row), private_info: null, participants: null, requests: null };
   if (detail.is_host || detail.my_status === "accepted") {
@@ -193,33 +220,47 @@ app.post("/flames", async (c) => {
   return c.json({ id }, 201);
 });
 
+/** Personnes acceptées ou en attente de réponse. */
+async function guests(c: Ctx, id: string) {
+  const { results } = await c.env.DB.prepare("SELECT user_id FROM requests WHERE flame_id = ? AND status <> 'refused'")
+    .bind(id).all<{ user_id: string }>();
+  return results.map((r) => r.user_id);
+}
+
+async function removeFlame(c: Ctx, id: string, title: string) {
+  const to = await guests(c, id);
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM requests WHERE flame_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM flames WHERE id = ?").bind(id),
+  ]);
+  await notify(c, to, "news", id, `« ${title} » est annulé.`);
+}
+
 async function mustHost(c: Ctx) {
   const user = me(c);
-  const f = await c.env.DB.prepare("SELECT host_id, ends_at FROM flames WHERE id = ?")
-    .bind(c.req.param("id")!).first<{ host_id: string; ends_at: number }>();
+  const f = await c.env.DB.prepare("SELECT host_id, title, lng, lat, starts_at, ends_at FROM flames WHERE id = ?")
+    .bind(c.req.param("id")!).first<{ host_id: string; title: string; lng: number; lat: number; starts_at: number; ends_at: number }>();
   if (!f) return fail(404, "Cette flamme s'est éteinte.");
   if (f.host_id !== user.id) return fail(403, "Seul l'organisateur peut faire ça.");
   return f;
 }
 
 app.put("/flames/:id", async (c) => {
-  await mustHost(c);
+  const before = await mustHost(c);
   const f = await flameInput(c);
   const r = await c.env.DB.prepare(
     `UPDATE flames SET title=?2, category=?3, description=?4, private_info=?5, lng=?6, lat=?7, starts_at=?8, ends_at=?9, places=?10
      WHERE id = ?1 AND (SELECT COUNT(*) FROM requests WHERE flame_id = ?1 AND status = 'accepted') <= ?10`,
   ).bind(c.req.param("id"), f.title, f.category, f.description, f.private_info, f.lng, f.lat, f.starts_at, f.ends_at, f.places).run();
   if (!r.meta.changes) fail(409, "Tu as déjà accepté plus de monde que ça.");
+  if (before.starts_at !== f.starts_at || before.ends_at !== f.ends_at || before.lng !== f.lng || before.lat !== f.lat)
+    await notify(c, await guests(c, c.req.param("id")), "news", c.req.param("id"), `« ${f.title} » : l'horaire ou le lieu a changé.`);
   return c.json({ id: c.req.param("id") });
 });
 
 app.delete("/flames/:id", async (c) => {
-  await mustHost(c);
-  const id = c.req.param("id");
-  await c.env.DB.batch([
-    c.env.DB.prepare("DELETE FROM requests WHERE flame_id = ?").bind(id),
-    c.env.DB.prepare("DELETE FROM flames WHERE id = ?").bind(id),
-  ]);
+  const f = await mustHost(c);
+  await removeFlame(c, c.req.param("id"), f.title);
   return c.json(null);
 });
 
@@ -229,13 +270,15 @@ app.post("/flames/:id/join", async (c) => {
   const user = me(c);
   const id = c.req.param("id");
   const message = text((await body(c)).message, "Message", LIMITS.message);
-  const f = await c.env.DB.prepare(`${SELECT} WHERE f.id = ?2`).bind(user.id, id).first<Flame>();
+  const f = await c.env.DB.prepare(`${SELECT} WHERE f.id = ?2 AND ${VISIBLE}`).bind(user.id, id).first<Flame>();
   if (!f || f.ends_at <= Date.now()) return fail(404, "Cette flamme s'est éteinte.");
   if (f.is_host) fail(409, "C'est ta flamme !");
   if (f.my_status) fail(409, "Tu as déjà fait une demande.");
   if (f.taken >= f.places) fail(409, "C'est complet.");
-  await c.env.DB.prepare("INSERT OR IGNORE INTO requests (flame_id, user_id, message, created_at) VALUES (?, ?, ?, ?)")
+  const r = await c.env.DB.prepare("INSERT OR IGNORE INTO requests (flame_id, user_id, message, created_at) VALUES (?, ?, ?, ?)")
     .bind(id, user.id, message, Date.now()).run();
+  const host = await c.env.DB.prepare("SELECT host_id FROM flames WHERE id = ?").bind(id).first<string>("host_id");
+  if (r.meta.changes && host) await notify(c, [host], "request", id, `${user.name} veut rejoindre « ${f.title} ».`);
   return c.json(null, 201);
 });
 
@@ -252,14 +295,166 @@ app.put("/flames/:id/requests/:user", async (c) => {
   const { id, user } = c.req.param();
   const { status } = await body(c);
   if (status !== "accepted" && status !== "refused") fail(400, "Réponse invalide.");
-  const exists = await c.env.DB.prepare("SELECT 1 FROM requests WHERE flame_id = ? AND user_id = ?").bind(id, user).first();
-  if (!exists) fail(404, "Cette demande a été annulée.");
+  const old = await c.env.DB.prepare("SELECT status FROM requests WHERE flame_id = ? AND user_id = ?").bind(id, user).first<string>("status");
+  if (!old) fail(404, "Cette demande a été annulée.");
   // Vérification et écriture en une seule requête : impossible de dépasser le nombre de places.
   const r = await c.env.DB.prepare(
     `UPDATE requests SET status = ?3 WHERE flame_id = ?1 AND user_id = ?2 AND (?3 = 'refused' OR status = 'accepted'
        OR (SELECT COUNT(*) FROM requests WHERE flame_id = ?1 AND status = 'accepted') < (SELECT places FROM flames WHERE id = ?1))`,
   ).bind(id, user, status).run();
   if (!r.meta.changes) fail(409, "C'est complet. Ajoute des places pour accepter cette personne.");
+  if (old !== status)
+    await notify(c, [user], "news", id, status === "accepted" ? `C'est bon, tu participes à « ${f.title} » !` : `Ta demande pour « ${f.title} » n'a pas été retenue.`);
+  return c.json(null);
+});
+
+/* ---------- Notifications ---------- */
+
+async function notify(c: Ctx, to: string[], kind: Notice["kind"], flameId: string, message: string) {
+  if (!to.length) return;
+  const now = Date.now();
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM notifications WHERE created_at < ?").bind(now - 30 * DAY),
+    c.env.DB.prepare(
+      `INSERT INTO notifications (id, user_id, kind, flame_id, text, created_at)
+       SELECT lower(hex(randomblob(16))), value, ?2, ?3, ?4, ?5 FROM json_each(?1)`,
+    ).bind(JSON.stringify(to), kind, flameId, message, now),
+  ]);
+  // L'envoi ne doit ni ralentir ni faire échouer l'action.
+  const sending = push(c.env.DB, to, new URL(c.req.url).origin).catch((e) => console.error("push", e));
+  let ctx;
+  try { ctx = c.executionCtx; } catch { /* absent pendant les tests */ }
+  if (ctx) ctx.waitUntil(sending); else await sending;
+}
+
+app.get("/notifications", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, kind, flame_id, text, seen, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30",
+  ).bind(me(c).id).all<Notice>();
+  return c.json(results.map((n) => ({ ...n, seen: !!n.seen })));
+});
+
+app.post("/notifications/seen", async (c) => {
+  await c.env.DB.prepare("UPDATE notifications SET seen = 1 WHERE user_id = ? AND seen = 0").bind(me(c).id).run();
+  return c.json(null);
+});
+
+app.get("/push/key", async (c) => { me(c); return c.json((await vapid(c.env.DB)).publicKey); });
+
+app.post("/push", async (c) => {
+  const user = me(c);
+  const { endpoint } = await body(c);
+  if (!validEndpoint(endpoint)) return fail(400, "Ce navigateur n'est pas pris en charge pour les notifications.");
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO push_subs VALUES (?1, ?2) ON CONFLICT (endpoint) DO UPDATE SET user_id = ?2").bind(endpoint, user.id),
+    // 10 appareils au maximum par personne
+    c.env.DB.prepare("DELETE FROM push_subs WHERE user_id = ?1 AND rowid NOT IN (SELECT rowid FROM push_subs WHERE user_id = ?1 ORDER BY rowid DESC LIMIT 10)").bind(user.id),
+  ]);
+  return c.json(null);
+});
+
+app.post("/push/remove", async (c) => {
+  const { endpoint } = await body(c);
+  await c.env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?").bind(String(endpoint), me(c).id).run();
+  return c.json(null);
+});
+
+/* ---------- Blocage et signalement ---------- */
+
+async function someone(c: Ctx, name: unknown) {
+  const u = await c.env.DB.prepare("SELECT id, name FROM users WHERE name = ?").bind(String(name ?? "")).first<User>();
+  if (!u) return fail(404, "Cette personne n'existe pas.");
+  if (u.id === me(c).id) return fail(400, "C'est toi !");
+  return u;
+}
+
+app.get("/blocks", async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT u.name FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ? ORDER BY u.name")
+    .bind(me(c).id).all<{ name: string }>();
+  return c.json(results.map((r) => r.name));
+});
+
+app.post("/blocks", async (c) => {
+  const user = me(c);
+  const other = await someone(c, (await body(c)).name);
+  // Silencieux : la personne bloquée n'est pas prévenue. Leurs demandes chez l'un et l'autre sont effacées.
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT OR IGNORE INTO blocks VALUES (?, ?)").bind(user.id, other.id),
+    c.env.DB.prepare(
+      `DELETE FROM requests WHERE (user_id = ?1 AND flame_id IN (SELECT id FROM flames WHERE host_id = ?2))
+         OR (user_id = ?2 AND flame_id IN (SELECT id FROM flames WHERE host_id = ?1))`,
+    ).bind(user.id, other.id),
+  ]);
+  return c.json(null);
+});
+
+app.delete("/blocks/:name", async (c) => {
+  const user = me(c);
+  const other = await someone(c, c.req.param("name"));
+  await c.env.DB.prepare("DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(user.id, other.id).run();
+  return c.json(null);
+});
+
+app.post("/reports", async (c) => {
+  const user = me(c);
+  const b = await body(c);
+  const reason = text(b.reason, "Raison", LIMITS.reason, 3);
+  let target: string, flameId = "", title = "";
+  if (b.flame_id) {
+    const f = await c.env.DB.prepare("SELECT id, host_id, title FROM flames WHERE id = ?")
+      .bind(String(b.flame_id)).first<{ id: string; host_id: string; title: string }>();
+    if (!f) return fail(404, "Cette flamme s'est éteinte.");
+    if (f.host_id === user.id) fail(400, "C'est ta flamme !");
+    [target, flameId, title] = [f.host_id, f.id, f.title];
+  } else target = (await someone(c, b.name)).id;
+  const now = Date.now();
+  const r = await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO reports (id, reporter_id, user_id, flame_id, flame_title, reason, created_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE (SELECT COUNT(*) FROM reports WHERE reporter_id = ?2 AND created_at > ?7 - ${DAY}) < 10`,
+  ).bind(crypto.randomUUID(), user.id, target, flameId, title, reason, now).run();
+  if (!r.meta.changes) fail(409, "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.");
+  return c.json(null, 201);
+});
+
+/* ---------- Modération ---------- */
+
+const admin = (c: Ctx) => { if (!me(c).is_admin) fail(403, "Réservé à la modération."); };
+
+app.get("/admin/reports", async (c) => {
+  admin(c);
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, r.name AS reporter, u.name, p.flame_id, p.flame_title, p.reason
+     FROM reports p JOIN users r ON r.id = p.reporter_id JOIN users u ON u.id = p.user_id
+     WHERE p.handled = 0 ORDER BY p.created_at LIMIT 100`,
+  ).all<Report>();
+  return c.json(results);
+});
+
+app.post("/admin/reports/:id", async (c) => {
+  admin(c);
+  const { action } = await body(c);
+  if (action !== "ignore" && action !== "remove" && action !== "ban") return fail(400, "Action invalide.");
+  const db = c.env.DB;
+  const p = await db.prepare("SELECT user_id, flame_id FROM reports WHERE id = ?")
+    .bind(c.req.param("id")).first<{ user_id: string; flame_id: string }>();
+  if (!p) return fail(404, "Signalement introuvable.");
+  if (action === "ban") {
+    const target = await db.prepare("SELECT is_admin FROM users WHERE id = ?").bind(p.user_id).first<number>("is_admin");
+    if (target) fail(400, "Impossible de suspendre un modérateur.");
+    await db.batch([
+      db.prepare("UPDATE users SET banned = 1 WHERE id = ?").bind(p.user_id),
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(p.user_id),
+      db.prepare("DELETE FROM push_subs WHERE user_id = ?").bind(p.user_id),
+      db.prepare("DELETE FROM requests WHERE user_id = ?").bind(p.user_id),
+    ]);
+  }
+  const { results } = action === "ignore" ? { results: [] } : await db.prepare(
+    action === "ban" ? "SELECT id, title FROM flames WHERE host_id = ?" : "SELECT id, title FROM flames WHERE id = ?",
+  ).bind(action === "ban" ? p.user_id : p.flame_id).all<{ id: string; title: string }>();
+  for (const f of results) await removeFlame(c, f.id, f.title);
+  // Une décision règle tous les signalements identiques.
+  await db.prepare(action === "ban" ? "UPDATE reports SET handled = 1 WHERE user_id = ?1 AND ?2 = ?2"
+    : "UPDATE reports SET handled = 1 WHERE user_id = ?1 AND flame_id = ?2").bind(p.user_id, p.flame_id).run();
   return c.json(null);
 });
 

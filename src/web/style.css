@@ -93,6 +93,11 @@ form:first-of-type h2 { margin-top: -20px; }
 .link { padding: 0; color: var(--fire); text-decoration: underline; text-underline-offset: 3px; }
 aside > .link, form > .link { display: block; margin-top: 8px; }
 
+.safety { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 8px; }
+.safety .link { color: var(--soft); font-weight: 400; }
+a.link { display: inline-block; padding: 8px 0; font-weight: 600; }
+.code { margin: 20px 0; padding: 16px; border-radius: 14px; background: #dcecec; font-size: 21px; font-weight: 700; text-align: center; user-select: all; }
+
 .field { margin-top: 16px; }
 .field label { display: block; margin-bottom: 4px; font-weight: 600; }
 .field small { display: block; margin-top: 4px; }
