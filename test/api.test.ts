@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { getPlatformProxy } from "wrangler";
-import { inParis } from "../shared/model.ts";
+import { placeAt } from "../src/worker/place.ts";
 import app from "../src/worker/index.ts";
 
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<any>>>;
@@ -40,10 +40,50 @@ const flame = (over = {}) => ({
   lng: 2.3828, lat: 48.88, starts_at: Date.now() + 3_600_000, ends_at: Date.now() + 7_200_000, places: 1, ...over,
 });
 
-test("contour de Paris", () => {
-  expect(inParis(2.3522, 48.8566)).toBe(true);
-  expect(inParis(2.25, 48.865)).toBe(true); // bois de Boulogne
-  expect(inParis(2.2369, 48.8924)).toBe(false); // La Défense
+test("pays, fuseau et limite selon le lieu", () => {
+  const at = (lng: number, lat: number) => { const p = placeAt(lng, lat); return p && [p.country, p.tz, p.rule.max, p.rule.known]; };
+  expect(at(2.3522, 48.8566)).toEqual(["FR", "Europe/Paris", 74, true]);
+  expect(at(-73.968, 40.782)).toEqual(["US", "America/New_York", 20, true]);
+  expect(at(-104.99, 39.74)).toEqual(["US", "America/Denver", 20, false]); // Denver : pas de règle connue
+  expect(at(-73.57, 45.5)).toEqual(["CA", "America/Toronto", 49, true]);
+  expect(at(114.17, 22.3)).toEqual(["HK", "Asia/Hong_Kong", 30, true]);
+  expect(at(55.45, -20.88)).toEqual(["RE", "Indian/Reunion", 74, true]); // La Réunion suit la règle française
+  expect(at(-40, 30)).toBe(null); // Atlantique
+  for (const bad of [[NaN, 1], ["2", 48], [200, 0]]) expect(placeAt(bad[0], bad[1])).toBe(null);
+});
+
+test("limite de personnes appliquée à la création", async () => {
+  const { call } = await person();
+  const nyc = { lng: -73.968, lat: 40.782 };
+  expect((await call("POST", "/flames", flame({ ...nyc, places: 20 }))).status).toBe(400);
+  const { status, data } = await call("POST", "/flames", flame({ ...nyc, places: 19 }));
+  expect(status).toBe(201);
+  expect((await call("GET", `/flames/${data.id}`)).data).toMatchObject({ country: "US", tz: "America/New_York" });
+  expect((await call("PUT", `/flames/${data.id}`, flame({ places: 73 }))).status).toBe(200); // déplacée à Paris
+  expect((await call("GET", `/flames/${data.id}`)).data.tz).toBe("Europe/Paris");
+  expect((await call("POST", "/flames", flame({ places: 74 }))).status).toBe(400);
+});
+
+test("flammes de la zone visible, y compris à travers le Pacifique", async () => {
+  const { call } = await person();
+  const { id } = (await call("POST", "/flames", flame({ lng: 178.44, lat: -18.14 }))).data; // Fidji
+  const has = async (q: string) => (await call("GET", `/flames${q}`)).data.some((f: any) => f.id === id);
+  expect(await has("")).toBe(true);
+  expect(await has("?w=170&s=-30&e=-170&n=0")).toBe(true);
+  expect(await has("?w=-10&s=-30&e=10&n=60")).toBe(false);
+});
+
+test("mes villes", async () => {
+  const [a, b] = [await person(), await person()];
+  const lyon = { name: "Lyon", country: "FR", lng: 4.847, lat: 45.749 };
+  expect((await client()("POST", "/cities", lyon)).status).toBe(401);
+  expect((await a.call("POST", "/cities", lyon)).status).toBe(201);
+  expect((await a.call("POST", "/cities", lyon)).status).toBe(409);
+  expect((await a.call("POST", "/cities", { ...lyon, lng: "x" })).status).toBe(400);
+  expect((await a.call("GET", "/cities")).data).toEqual([lyon]);
+  expect((await b.call("GET", "/cities")).data).toEqual([]);
+  await a.call("POST", "/cities/remove", lyon);
+  expect((await a.call("GET", "/cities")).data).toEqual([]);
 });
 
 test("comptes : pseudo unique, connexion, déconnexion", async () => {
@@ -62,7 +102,7 @@ test("création : connexion et champs vérifiés", async () => {
   expect((await client()("POST", "/flames", flame())).status).toBe(401);
   const { call } = await person();
   for (const bad of [
-    { lng: 2.2369, lat: 48.8924 }, { places: 0 }, { places: 1.5 }, { places: "3" }, { title: " " }, { description: "" },
+    { lng: -40, lat: 30 }, { places: 0 }, { places: 1.5 }, { places: "3" }, { title: " " }, { description: "" },
     { category: "toString" }, { starts_at: 1, ends_at: 2 }, { ends_at: Date.now() + 100_000_000 },
   ]) expect((await call("POST", "/flames", flame(bad))).status, JSON.stringify(bad)).toBe(400);
   for (let i = 0; i < 5; i++) expect((await call("POST", "/flames", flame())).status).toBe(201);

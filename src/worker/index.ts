@@ -3,10 +3,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import type { D1Database, RateLimit } from "@cloudflare/workers-types";
 import {
-  CATEGORIES, LIMITS, inParis,
-  type Flame, type FlameDetail, type FlameInput, type JoinRequest, type Notice, type Report, type User,
+  CATEGORIES, LIMITS,
+  type City,  type Flame, type FlameDetail, type FlameInput, type JoinRequest, type Notice, type Report, type User,
 } from "../../shared/model.ts";
 import { checkPassword, hashPassword, hashRecovery, hashToken, newRecoveryCode, newToken } from "./auth.ts";
+import { placeAt } from "./place.ts";
 import { push, validEndpoint, vapid } from "./push.ts";
 
 type App = { Bindings: { DB: D1Database; AUTH_LIMIT?: RateLimit }; Variables: { user: User | null } };
@@ -138,7 +139,7 @@ app.post("/logout", async (c) => {
 
 // ?1 = utilisateur courant (ou chaîne vide)
 const SELECT = `
-  SELECT f.id, f.title, f.category, f.description, f.lng, f.lat, f.starts_at, f.ends_at, f.places,
+  SELECT f.id, f.title, f.category, f.description, f.lng, f.lat, f.starts_at, f.ends_at, f.places, f.country, f.tz,
     u.name AS host, f.host_id = ?1 AS is_host,
     (SELECT COUNT(*) FROM requests r WHERE r.flame_id = f.id AND r.status = 'accepted') AS taken,
     (SELECT status FROM requests r WHERE r.flame_id = f.id AND r.user_id = ?1) AS my_status,
@@ -153,14 +154,16 @@ const VISIBLE = `(f.host_id = ?1 OR (
 
 const clean = <T extends Flame>(f: T): T => ({ ...f, is_host: !!f.is_host });
 
-async function flameInput(c: Ctx): Promise<FlameInput> {
+async function flameInput(c: Ctx) {
   const b = await body(c);
   const { lng, lat, starts_at, ends_at, places, category } = b as Record<string, number> & { category: unknown };
   const now = Date.now();
   if (typeof category !== "string" || !Object.hasOwn(CATEGORIES, category)) fail(400, "Choisis une catégorie.");
-  if (!Number.isFinite(lng) || !Number.isFinite(lat) || !inParis(lng, lat)) fail(400, "La flamme doit être dans Paris.");
-  if (!Number.isInteger(places) || places < 1 || places > LIMITS.places)
-    fail(400, `Nombre de places : entre 1 et ${LIMITS.places}.`);
+  const place = placeAt(lng, lat);
+  if (!place) return fail(400, "La flamme doit être sur la terre ferme.");
+  // La règle compte tout le monde ; "places" ne compte pas l'organisateur.
+  const most = place.rule.max - 1;
+  if (!Number.isInteger(places) || places < 1 || places > most) fail(400, `Nombre de places ici : entre 1 et ${most}, sans toi.`);
   if (!Number.isInteger(starts_at) || !Number.isInteger(ends_at)) fail(400, "Date invalide.");
   if (ends_at <= now) fail(400, "Cette date est déjà passée.");
   if (starts_at > now + 180 * DAY) fail(400, "Date trop lointaine : 6 mois maximum.");
@@ -170,15 +173,23 @@ async function flameInput(c: Ctx): Promise<FlameInput> {
     category: category as FlameInput["category"],
     description: text(b.description, "Description", LIMITS.description, 1),
     private_info: text(b.private_info, "Infos réservées", LIMITS.privateInfo),
-    lng, lat, starts_at, ends_at, places,
+    lng, lat, starts_at, ends_at, places, country: place.country, tz: place.tz,
   };
 }
 
 app.get("/flames", async (c) => {
-  const { results } = await c.env.DB.prepare(`${SELECT} WHERE f.ends_at > ?2 AND ${VISIBLE} ORDER BY f.starts_at LIMIT 500`)
-    .bind(c.get("user")?.id ?? "", Date.now()).all<Flame>();
+  // Zone visible : ouest, sud, est, nord. Ouest > est quand elle traverse le Pacifique.
+  const box = ["w", "s", "e", "n"].map((k) => Number(c.req.query(k) || NaN));
+  const [w, s, e, n] = box.every(Number.isFinite) ? box : [-180, -90, 180, 90];
+  const { results } = await c.env.DB.prepare(
+    `${SELECT} WHERE f.ends_at > ?2 AND f.lat BETWEEN ?4 AND ?6
+       AND (CASE WHEN ?3 <= ?5 THEN f.lng BETWEEN ?3 AND ?5 ELSE f.lng >= ?3 OR f.lng <= ?5 END)
+       AND ${VISIBLE} ORDER BY f.starts_at LIMIT 500`,
+  ).bind(c.get("user")?.id ?? "", Date.now(), w, s, e, n).all<Flame>();
   return c.json(results.map(clean));
 });
+
+app.get("/place", (c) => c.json(placeAt(Number(c.req.query("lng") || NaN), Number(c.req.query("lat") || NaN))));
 
 app.get("/mine", async (c) => {
   const { results } = await c.env.DB.prepare(
@@ -213,9 +224,10 @@ app.post("/flames", async (c) => {
   const id = crypto.randomUUID();
   const now = Date.now();
   const r = await c.env.DB.prepare(
-    `INSERT INTO flames SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12
+    `INSERT INTO flames (id, host_id, title, category, description, private_info, lng, lat, starts_at, ends_at, places, created_at, country, tz)
+     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14
      WHERE (SELECT COUNT(*) FROM flames WHERE host_id = ?2 AND ends_at > ?12) < ${MAX_ACTIVE}`,
-  ).bind(id, user.id, f.title, f.category, f.description, f.private_info, f.lng, f.lat, f.starts_at, f.ends_at, f.places, now).run();
+  ).bind(id, user.id, f.title, f.category, f.description, f.private_info, f.lng, f.lat, f.starts_at, f.ends_at, f.places, now, f.country, f.tz).run();
   if (!r.meta.changes) fail(409, `Tu as déjà ${MAX_ACTIVE} flammes allumées. Éteins-en une d'abord.`);
   return c.json({ id }, 201);
 });
@@ -249,9 +261,9 @@ app.put("/flames/:id", async (c) => {
   const before = await mustHost(c);
   const f = await flameInput(c);
   const r = await c.env.DB.prepare(
-    `UPDATE flames SET title=?2, category=?3, description=?4, private_info=?5, lng=?6, lat=?7, starts_at=?8, ends_at=?9, places=?10
+    `UPDATE flames SET title=?2, category=?3, description=?4, private_info=?5, lng=?6, lat=?7, starts_at=?8, ends_at=?9, places=?10, country=?11, tz=?12
      WHERE id = ?1 AND (SELECT COUNT(*) FROM requests WHERE flame_id = ?1 AND status = 'accepted') <= ?10`,
-  ).bind(c.req.param("id"), f.title, f.category, f.description, f.private_info, f.lng, f.lat, f.starts_at, f.ends_at, f.places).run();
+  ).bind(c.req.param("id"), f.title, f.category, f.description, f.private_info, f.lng, f.lat, f.starts_at, f.ends_at, f.places, f.country, f.tz).run();
   if (!r.meta.changes) fail(409, "Tu as déjà accepté plus de monde que ça.");
   if (before.starts_at !== f.starts_at || before.ends_at !== f.ends_at || before.lng !== f.lng || before.lat !== f.lat)
     await notify(c, await guests(c, c.req.param("id")), "news", c.req.param("id"), `« ${f.title} » : l'horaire ou le lieu a changé.`);
@@ -305,6 +317,33 @@ app.put("/flames/:id/requests/:user", async (c) => {
   if (!r.meta.changes) fail(409, "C'est complet. Ajoute des places pour accepter cette personne.");
   if (old !== status)
     await notify(c, [user], "news", id, status === "accepted" ? `C'est bon, tu participes à « ${f.title} » !` : `Ta demande pour « ${f.title} » n'a pas été retenue.`);
+  return c.json(null);
+});
+
+/* ---------- Mes villes ---------- */
+
+app.get("/cities", async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT name, country, lng, lat FROM user_cities WHERE user_id = ? ORDER BY created_at")
+    .bind(me(c).id).all<City>();
+  return c.json(results);
+});
+
+app.post("/cities", async (c) => {
+  const user = me(c);
+  const { name, country, lng, lat } = await body(c);
+  if (typeof country !== "string" || !/^[A-Z]{2}$/.test(country) || !placeAt(lng, lat)) return fail(400, "Ville invalide.");
+  const now = Date.now();
+  const r = await c.env.DB.prepare(
+    `INSERT INTO user_cities SELECT ?1, ?2, ?3, ?4, ?5, ?6
+     WHERE (SELECT COUNT(*) FROM user_cities WHERE user_id = ?1) < ${LIMITS.cities} ON CONFLICT DO NOTHING`,
+  ).bind(user.id, text(name, "Ville", 80, 1), country, lng, lat, now).run();
+  if (!r.meta.changes) fail(409, `Ville déjà ajoutée, ou limite de ${LIMITS.cities} villes atteinte.`);
+  return c.json(null, 201);
+});
+
+app.post("/cities/remove", async (c) => {
+  const { lng, lat } = await body(c);
+  await c.env.DB.prepare("DELETE FROM user_cities WHERE user_id = ? AND lng = ? AND lat = ?").bind(me(c).id, Number(lng), Number(lat)).run();
   return c.json(null);
 });
 

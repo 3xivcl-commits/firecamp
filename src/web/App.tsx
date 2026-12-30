@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { CATEGORIES, inParis, type Category, type Flame, type FlameDetail, type Notice, type User } from "../../shared/model.ts";
+import { CATEGORIES, type Category, type City, type Flame, type FlameDetail, type Notice, type Place, type User } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
-import { createMap, type ParisMap } from "./map.ts";
-import { Auth, Detail, FlameForm, FlameList, Mine, Moderation, RecoveryCode, type Draft } from "./panels.tsx";
+import { createMap, type Box, type WorldMap } from "./map.ts";
+import { Auth, Cities, Detail, FlameForm, FlameList, Mine, Moderation, RecoveryCode, type Draft } from "./panels.tsx";
 import { disablePush, startWorker } from "./push.ts";
 import { DAY, dayKey, isWeekend } from "./time.ts";
 
 type View =
   | { at: "map" | "list" | "mine" | "placing" | "moderation" }
+  | { at: "cities"; then?: View }
   | { at: "code"; code: string; then: View }
   | { at: "auth"; then: View }
   | { at: "flame"; id: string }
   | { at: "form"; draft: Draft };
 
-const DATES = { all: "Toutes les dates", today: "Aujourd'hui", tomorrow: "Demain", weekend: "Ce week-end" };
+const DATES = { all: "Dates", today: "Aujourd'hui", tomorrow: "Demain", weekend: "Ce week-end" };
 type DateFilter = keyof typeof DATES;
 
 const fromHash = (): View => {
@@ -32,19 +33,34 @@ export function App() {
   const [date, setDate] = useState<DateFilter>("all");
   const [toast, setToast] = useState("");
   const mapEl = useRef<HTMLDivElement>(null);
-  const map = useRef<ParisMap | undefined>(undefined);
-  const handlers = useRef({ flame(_: string) {}, point(_: number, __: number) {} });
+  const map = useRef<WorldMap | undefined>(undefined);
+  const handlers = useRef({ flame(_: string) {}, point(_: number, __: number) {}, move(_: Box) {} });
+  const [cities, setCities] = useState<City[]>([]);
+  const [mine, setMine] = useState<Flame[] | null>(null);
+  const [opened, setOpened] = useState<FlameDetail | null>(null);
+  /** Avance toutes les 15 s et après chaque action : relance ce qui ne dépend pas de la zone affichée. */
+  const [tick, setTick] = useState(0);
+  const asked = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const loadFlames = useCallback(async (box: Box = map.current?.box() ?? null) => {
+    const turn = ++asked.current;
     try {
-      setFlames(await api<Flame[]>("GET", "/flames"));
+      const got = await api<Flame[]>("GET", "/flames" + (box ? `?w=${box.w}&s=${box.s}&e=${box.e}&n=${box.n}` : ""));
+      if (turn !== asked.current) return; // la carte a bougé entre-temps
+      setFlames(got);
       setOffline(false);
-    } catch { setOffline(true); }
-    setLoaded(true);
+      setLoaded(true);
+    } catch { if (turn === asked.current) { setOffline(true); setLoaded(true); } }
   }, []);
+  const refresh = useCallback(async () => { setTick((t) => t + 1); await loadFlames(); }, []);
 
   useEffect(() => {
-    api<User | null>("GET", "/me").then(setUser, () => {});
+    api<User | null>("GET", "/me").then(async (u) => {
+      setUser(u);
+      if (!u) return;
+      const [first] = await loadCities();
+      if (first && !map.current?.hadView && !location.hash) goTo(first);
+    }).catch(() => {});
     startWorker();
     const goto = (e: MessageEvent) => { if (typeof e.data === "string") { location.hash = e.data.split("#")[1] ?? ""; refresh(); } };
     navigator.serviceWorker?.addEventListener("message", goto);
@@ -59,11 +75,12 @@ export function App() {
 
   // Mêmes moments que la carte : au chargement, toutes les 15 s et après chaque action.
   useEffect(() => {
-    if (!user) return setNotices([]);
+    if (!user) { setNotices([]); setMine(null); setCities([]); return; }
     let live = true;
     api<Notice[]>("GET", "/notifications").then((n) => { if (live) setNotices(n); }, () => {});
+    api<Flame[]>("GET", "/mine").then((m) => { if (live) setMine(m); }, () => {});
     return () => { live = false; };
-  }, [user?.id, flames]);
+  }, [user?.id, tick]);
   // Marquées comme lues en quittant « Mes flammes », pour les voir en gras pendant qu'on y est.
   useEffect(() => {
     if (view.at !== "mine") return;
@@ -76,21 +93,45 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const place = (lng: number, lat: number) => {
+  const loadCities = async () => {
+    const list = await api<City[]>("GET", "/cities");
+    setCities(list);
+    return list;
+  };
+  const goTo = (c: City) => map.current?.fly(c.lng, c.lat, 12);
+
+  /** Pays, fuseau et limite du lieu ; prévient et renvoie null si on ne peut pas y poser de flamme. */
+  const lookup = async (lng: number, lat: number) => {
+    lng = ((((lng + 180) % 360) + 360) % 360) - 180; // le globe peut faire plusieurs tours
+    try {
+      const place = await api<Place | null>("GET", `/place?lng=${lng}&lat=${lat}`);
+      if (!place) setToast("La flamme doit être sur la terre ferme.");
+      return place && { lng, lat, place };
+    } catch (e) { setToast((e as Error).message); return null; }
+  };
+
+  const place = async (lng: number, lat: number) => {
     if (view.at !== "placing") return;
-    if (!inParis(lng, lat)) return setToast("La flamme doit être dans Paris.");
-    setView({ at: "form", draft: { lng, lat } });
+    if (map.current!.zoom() < 11) {
+      setToast("Touche encore la carte pour choisir l'endroit précis.");
+      return map.current!.fly(lng, lat, map.current!.zoom() < 7 ? 9 : 13);
+    }
+    const draft = await lookup(lng, lat);
+    if (!draft) return;
+    setView((v) => (v.at === "placing" ? { at: "form", draft } : v));
     map.current?.focus(lng, lat);
   };
   handlers.current = {
     flame: (id) => { if (view.at !== "placing" && view.at !== "form" && view.at !== "code") setView({ at: "flame", id }); },
     point: place,
+    move: loadFlames,
   };
   useEffect(() => {
     try {
       map.current = createMap(mapEl.current!, {
         flame: (id) => handlers.current.flame(id),
         point: (lng, lat) => handlers.current.point(lng, lat),
+        move: (box) => handlers.current.move(box),
       });
     } catch (e) {
       console.error(e);
@@ -102,29 +143,28 @@ export function App() {
   const now = Date.now();
   const shown = flames.filter((f) =>
     f.ends_at > now && (category === "all" || f.category === category) &&
-    (date === "all" || (date === "today" && dayKey(f.starts_at) === dayKey(now)) ||
-      (date === "tomorrow" && dayKey(f.starts_at) === dayKey(now + DAY)) ||
-      (date === "weekend" && isWeekend(f.starts_at, now))));
+    (date === "all" || (date === "today" && dayKey(f.starts_at, f.tz) === dayKey(now, f.tz)) ||
+      (date === "tomorrow" && dayKey(f.starts_at, f.tz) === dayKey(now + DAY, f.tz)) ||
+      (date === "weekend" && isWeekend(f.starts_at, f.tz, now))));
   const selected = view.at === "flame" ? view.id : null;
   const editing = view.at === "form" ? view.draft.id : undefined;
   // La flamme ouverte reste visible même si un filtre l'exclut ; celle qu'on déplace est remplacée par le brouillon.
-  const onMap = flames.filter((f) => f.id !== editing && (shown.includes(f) || f.id === selected));
-  useEffect(() => map.current?.render(onMap, selected), [flames, category, date, selected, editing]);
+  const all = opened && opened.id === selected && !flames.some((f) => f.id === selected) ? [...flames, opened] : flames;
+  const onMap = all.filter((f) => f.id !== editing && (shown.includes(f) || f.id === selected));
+  useEffect(() => map.current?.render(onMap, selected), [flames, opened, category, date, selected, editing]);
 
   useEffect(() => {
     history.replaceState(null, "", selected ? `#flamme=${selected}` : location.pathname);
   }, [selected]);
-  const target = flames.find((f) => f.id === selected);
+  const target = opened && opened.id === selected ? opened : undefined;
   useEffect(() => { if (target) map.current?.focus(target.lng, target.lat); }, [target?.id]);
 
   const draft = view.at === "form" ? view.draft : null;
   useEffect(() => {
-    map.current?.draft(draft, (lng, lat) => {
-      if (inParis(lng, lat)) setView((v) => (v.at === "form" ? { at: "form", draft: { ...v.draft, lng, lat } } : v));
-      else {
-        setToast("La flamme doit être dans Paris.");
-        setView((v) => (v.at === "form" ? { at: "form", draft: { ...v.draft } } : v)); // la remet à sa place
-      }
+    map.current?.draft(draft, async (lng, lat) => {
+      const to = await lookup(lng, lat);
+      // Refusé : une copie du brouillon suffit à remettre la flamme à sa place.
+      setView((v) => (v.at === "form" ? { at: "form", draft: { ...v.draft, ...to } } : v));
     });
   }, [draft]);
 
@@ -144,7 +184,7 @@ export function App() {
     setUser(null); close(); refresh();
   };
   // Demandes à traiter, plus les nouvelles non lues (les demandes y sont déjà comptées).
-  const pending = flames.reduce((n, f) => n + f.pending, 0) + notices.filter((n) => !n.seen && n.kind === "news").length;
+  const pending = (mine ?? []).reduce((n, f) => n + f.pending, 0) + notices.filter((n) => !n.seen && n.kind === "news").length;
   const open = (id: string) => setView({ at: "flame", id });
   const panel = view.at !== "map" && view.at !== "placing";
 
@@ -167,12 +207,15 @@ export function App() {
         </nav>
       </header>
 
-      <div class={"filters" + (panel && view.at !== "list" ? " covered" : "")}>
+      <div class={"filters" + (panel && view.at !== "list" && view.at !== "cities" ? " covered" : "")}>
+        <button aria-pressed={view.at === "cities"} onClick={() => setView({ at: "cities" })}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="M14 14l4 4" /></svg>Villes
+        </button>
         <select id="f-date" aria-label="Date" value={date} onChange={(e) => setDate(e.currentTarget.value as DateFilter)}>
           {Object.entries(DATES).map(([k, v]) => <option value={k}>{v}</option>)}
         </select>
         <select id="f-cat" aria-label="Catégorie" value={category} onChange={(e) => setCategory(e.currentTarget.value as Category | "all")}>
-          <option value="all">Toutes les envies</option>
+          <option value="all">Envies</option>
           {Object.entries(CATEGORIES).map(([k, v]) => <option value={k}>{v}</option>)}
         </select>
       </div>
@@ -185,7 +228,7 @@ export function App() {
       ) : !panel && (
         <div class="bottom">
           {loaded && !offline && shown.length === 0 && (
-            <p class="empty">{flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme pour l'instant. Allume la première !"}</p>
+            <p class="empty">{flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme par ici. Allume la première !"}</p>
           )}
           <button class="primary light" onClick={() => needUser({ at: "placing" })}>Poser une flamme</button>
         </div>
@@ -196,18 +239,36 @@ export function App() {
           {view.at !== "code" && <button class="close" onClick={close} aria-label="Fermer">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" /></svg>
           </button>}
-          {view.at === "list" && <FlameList title="Les flammes de Paris" flames={shown} open={open}
-            empty={flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme pour l'instant. Allume la première !"} />}
-          {view.at === "mine" && user && <Mine user={user} flames={flames} notices={notices} open={open} logout={logout}
+          {view.at === "list" && <FlameList title="Les flammes ici" flames={shown} open={open}
+            empty={flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme par ici. Allume la première !"} />}
+          {view.at === "mine" && user && <Mine user={user} mine={mine} notices={notices} open={open} logout={logout}
             moderate={() => setView({ at: "moderation" })} />}
+          {view.at === "cities" && <Cities user={user} cities={cities} expired={expired} go={(c) => { goTo(c); if (!view.then) close(); }}
+            login={() => setView({ at: "auth", then: { at: "cities" } })}
+            next={view.then && (() => { if (cities[0] && map.current!.zoom() < 6) goTo(cities[0]); setView(view.then!); })}
+            changed={async () => {
+              const before = cities.length, list = await loadCities();
+              if (list.length > before) goTo(list[list.length - 1]);
+            }} />}
           {view.at === "moderation" && user?.is_admin && <Moderation changed={refresh} />}
           {view.at === "code" && <RecoveryCode code={view.code} next={() => setView(view.then)} />}
-          {view.at === "auth" && <Auth done={(u, code) => { setUser(u); setView(code ? { at: "code", code, then: view.then } : view.then); refresh(); }} />}
+          {view.at === "auth" && <Auth done={async (u, code) => {
+            setUser(u);
+            const list = await loadCities().catch(() => null);
+            // Sans ville enregistrée, on propose d'en choisir juste après la connexion.
+            const then: View = list && !list.length ? { at: "cities", then: view.then } : view.then;
+            setView(code ? { at: "code", code, then } : then);
+            if (list?.[0] && map.current && map.current.zoom() < 6) goTo(list[0]);
+            refresh();
+          }} />}
           {view.at === "flame" && (
-            <Detail key={view.id + (user?.id ?? "")} id={view.id} version={flames} user={user}
+            <Detail key={view.id + (user?.id ?? "")} id={view.id} version={tick} loaded={setOpened} user={user}
               login={() => setView({ at: "auth", then: view })}
               close={close}
-              edit={(f: FlameDetail) => { setView({ at: "form", draft: f }); }}
+              edit={async (f: FlameDetail) => {
+                const to = await lookup(f.lng, f.lat);
+                if (to) setView({ at: "form", draft: { ...f, ...to } });
+              }}
               gone={() => { close(); refresh(); setToast("Flamme éteinte."); }}
               changed={refresh} expired={expired} toast={setToast} />
           )}

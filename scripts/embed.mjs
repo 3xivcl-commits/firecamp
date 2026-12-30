@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFi
 
 const TYPES = {
   html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8",
-  svg: "image/svg+xml", png: "image/png", woff2: "font/woff2", webmanifest: "application/manifest+json",
+  svg: "image/svg+xml", png: "image/png", woff2: "font/woff2", json: "application/json", webmanifest: "application/manifest+json",
 };
 rmSync(".embed", { recursive: true, force: true });
 mkdirSync(".embed");
@@ -34,7 +34,7 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
     return new Response(request.method === "HEAD" ? null : file[0], { headers: {
       "content-type": file[1],
-      "cache-control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+      "cache-control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : path === "/cities.json" ? "public, max-age=86400" : "no-cache",
       "x-content-type-options": "nosniff",
     } });
   },

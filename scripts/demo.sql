@@ -2,7 +2,7 @@
 INSERT OR IGNORE INTO users (id, name, password, created_at) VALUES
  ('demo-1','Exemple_Lina','x',0),('demo-2','Exemple_Sacha','x',0),('demo-3','Exemple_Noor','x',0),('demo-4','Exemple_Max','x',0);
 DELETE FROM flames WHERE id LIKE 'demo-%';
-INSERT INTO flames
+INSERT INTO flames (id, host_id, title, category, description, private_info, lng, lat, starts_at, ends_at, places, created_at)
 SELECT 'demo-'||column1, 'demo-'||column2, column3, column4, column5, 'Exemple : je porte un bonnet rouge.', column6, column7,
  (unixepoch()+column8*3600)*1000, (unixepoch()+(column8+column9)*3600)*1000, column10, 0
 FROM (VALUES
@@ -18,3 +18,6 @@ INSERT INTO requests VALUES
  ('demo-1','demo-2','','accepted',0),('demo-1','demo-3','','accepted',0),('demo-1','demo-4','','accepted',0),
  ('demo-3','demo-1','','accepted',0),('demo-5','demo-2','','accepted',0),('demo-5','demo-3','','accepted',0),('demo-5','demo-4','','accepted',0),
  ('demo-8','demo-1','','accepted',0);
+INSERT INTO flames (id, host_id, title, category, description, private_info, lng, lat, starts_at, ends_at, places, created_at, country, tz) VALUES
+ ('demo-20','demo-2','Frisbee à Central Park','sport','Exemple : on lance, on discute.','',-73.968,40.782,(unixepoch()+9*3600)*1000,(unixepoch()+11*3600)*1000,10,0,'US','America/New_York'),
+ ('demo-21','demo-3','Balade à Yoyogi','balade','Exemple : tour du parc puis thé.','',139.695,35.671,(unixepoch()+20*3600)*1000,(unixepoch()+22*3600)*1000,6,0,'JP','Asia/Tokyo');

@@ -2,11 +2,12 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import {
   CATEGORIES, LIMITS,
-  type Category, type Flame, type FlameDetail, type FlameInput, type Notice, type Report, type Status, type User,
+  type Category, type City, type Flame, type FlameDetail, type FlameInput, type Notice, type Place, type Report, type Status, type User,
 } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
 import { enablePush, disablePush, pushState, type PushState } from "./push.ts";
-import { dayLabel, fromInput, hour, toInput, when } from "./time.ts";
+import { countryName, fullName, loadSearch, type Hit } from "./search.ts";
+import { dayLabel, elsewhere, fromInput, hour, toInput, when } from "./time.ts";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 const left = (f: Flame) =>
@@ -31,7 +32,7 @@ function Row({ f, open, note }: { f: Flame; open(id: string): void; note?: strin
   return (
     <li>
       <button class="row" onClick={() => open(f.id)}>
-        <time>{hour(f.starts_at)}</time>
+        <time>{hour(f.starts_at, f.tz)}</time>
         <span><strong>{f.title}</strong><small>{CATEGORIES[f.category]}, {note ?? left(f).toLowerCase()}</small></span>
       </button>
     </li>
@@ -41,7 +42,7 @@ function Row({ f, open, note }: { f: Flame; open(id: string): void; note?: strin
 function Days({ flames, open, note }: { flames: Flame[]; open(id: string): void; note?(f: Flame): string }) {
   const days = new Map<string, Flame[]>();
   for (const f of flames) {
-    const k = dayLabel(f.starts_at);
+    const k = dayLabel(f.starts_at, f.tz);
     days.set(k, [...(days.get(k) ?? []), f]);
   }
   return <>{[...days].map(([d, fs]) => (
@@ -57,11 +58,8 @@ const STATUS: Record<Status, string> = {
   pending: "demande envoyée", accepted: "tu y vas", refused: "demande refusée",
 };
 
-export function Mine(p: { user: User; flames: Flame[]; notices: Notice[]; open(id: string): void; logout(): void; moderate(): void }) {
-  // Rechargé à chaque rafraîchissement : la carte est plafonnée à 500 flammes, pas cette liste.
-  const [mine, setMine] = useState<Flame[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => { api<Flame[]>("GET", "/mine").then((m) => { setMine(m); setError(""); }, (e) => setError(e.message)); }, [p.flames]);
+export function Mine(p: { user: User; mine: Flame[] | null; notices: Notice[]; open(id: string): void; logout(): void; moderate(): void }) {
+  const { mine } = p;
   const hosted = mine?.filter((f) => f.is_host) ?? [];
   const joined = mine?.filter((f) => !f.is_host) ?? [];
   return (
@@ -77,7 +75,6 @@ export function Mine(p: { user: User; flames: Flame[]; notices: Notice[]; open(i
         ))}</ul>
       </>}
       <PushSwitch />
-      {error && <p class="error" role="alert">{error}</p>}
       {mine && <>
         <h4>J'organise</h4>
         {hosted.length ? <Days flames={hosted} open={p.open}
@@ -250,7 +247,7 @@ function Field(p: { label: string; id: string; hint?: string; children: Componen
 type DetailProps = {
   id: string; version: unknown; user: User | null;
   login(): void; close(): void; edit(f: FlameDetail): void; gone(): void; changed(): Promise<void>;
-  expired(e: unknown): void; toast(m: string): void;
+  expired(e: unknown): void; toast(m: string): void; loaded(f: FlameDetail): void;
 };
 
 export function Detail(p: DetailProps) {
@@ -264,7 +261,7 @@ export function Detail(p: DetailProps) {
   useEffect(() => {
     let live = true;
     api<FlameDetail>("GET", url).then(
-      (d) => { if (live) { setF(d); setMissing(""); } },
+      (d) => { if (live) { setF(d); setMissing(""); p.loaded(d); } },
       (e) => { if (live && (e as ApiError).status !== 0) setMissing(e.message); },
     );
     return () => { live = false; };
@@ -288,8 +285,8 @@ export function Detail(p: DetailProps) {
   return (
     <>
       <h2>{f.title}</h2>
-      <p class="when">{when(f)}</p>
-      <p class="by">{CATEGORIES[f.category]}, proposé par {f.is_host ? "toi" : <strong>{f.host}</strong>}</p>
+      <p class="when">{when(f)}{elsewhere(f.starts_at, f.tz) && <small> heure sur place, {hour(f.starts_at)} chez toi</small>}</p>
+      <p class="by">{CATEGORIES[f.category]}, proposé par {f.is_host ? "toi" : <strong>{f.host}</strong>}, {countryName(f.country)}</p>
       <div class="gauge" role="img" aria-label={`${f.taken} sur ${f.places} places prises`}>
         <i style={{ width: `${(f.taken / f.places) * 100}%` }} />
       </div>
@@ -355,7 +352,7 @@ export function Detail(p: DetailProps) {
 
 /* ---------- Création et modification ---------- */
 
-export type Draft = { lng: number; lat: number } & Partial<FlameDetail>;
+export type Draft = { lng: number; lat: number; place: Place } & Partial<FlameDetail>;
 
 const DURATIONS = [1, 1.5, 2, 3, 4, 6, 8, 12, 24];
 const HOUR = 3_600_000;
@@ -364,13 +361,15 @@ export function FlameForm(p: { draft: Draft; cancel(): void; saved(id: string): 
   const d = p.draft;
   const { busy, run, error } = useAction(p.expired);
   // Valeurs de départ figées : déplacer la flamme ne doit rien effacer.
-  const [start] = useState(() => toInput(d.starts_at ?? Math.ceil((Date.now() + HOUR) / HOUR) * HOUR));
-  const [min] = useState(() => toInput(Date.now()));
+  const [start] = useState(() => toInput(d.starts_at ?? Math.ceil((Date.now() + HOUR) / HOUR) * HOUR, d.place.tz));
+  const [min] = useState(() => toInput(Date.now(), d.place.tz));
+  const { rule } = d.place;
+  const most = rule.max - 1;
   const duration = d.starts_at ? (d.ends_at! - d.starts_at) / HOUR : 2;
 
   const submit = (form: HTMLFormElement) => run(async () => {
     const v = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    const starts_at = fromInput(v.start);
+    const starts_at = fromInput(v.start, d.place.tz);
     const input: FlameInput = {
       title: v.title, category: v.category as Category, description: v.description, private_info: v.private_info,
       lng: d.lng, lat: d.lat, starts_at, ends_at: starts_at + Number(v.duration) * HOUR, places: Number(v.places),
@@ -395,7 +394,7 @@ export function FlameForm(p: { draft: Draft; cancel(): void; saved(id: string): 
         <textarea id="description" name="description" required rows={4} maxLength={LIMITS.description} defaultValue={d.description}
           placeholder="Ce qu'on fait, le niveau, ce qu'il faut apporter" />
       </Field>
-      <Field label="Début" id="start" hint="Heure de Paris.">
+      <Field label="Début" id="start" hint={`Heure du lieu, ${countryName(d.place.country)}.`}>
         <input id="start" name="start" type="datetime-local" required min={d.id ? undefined : min} defaultValue={start} />
       </Field>
       <div class="pair">
@@ -407,8 +406,12 @@ export function FlameForm(p: { draft: Draft; cancel(): void; saved(id: string): 
           </select>
         </Field>
         <Field label="Places, sans toi" id="places">
-          <input id="places" name="places" type="number" inputMode="numeric" required min={Math.max(1, d.taken ?? 1)} max={LIMITS.places} defaultValue={String(d.places ?? 6)} />
+          <input id="places" name="places" type="number" inputMode="numeric" required min={Math.max(1, d.taken ?? 1)} max={most} defaultValue={String(d.places ?? Math.min(6, most))} />
         </Field>
+      </div>
+      <div class="private">
+        <p><strong>{rule.max} personnes maximum ici, toi compris.</strong> {rule.text}</p>
+        <p><small>Information indicative, relevée en décembre 2026 : vérifie toujours les règles du lieu. {rule.source && <a href={rule.source} target="_blank" rel="noopener">Source</a>}</small></p>
       </div>
       <Field label="Infos réservées aux participants (facultatif)" id="private_info" hint="Visible seulement par les personnes que tu acceptes.">
         <textarea id="private_info" name="private_info" rows={2} maxLength={LIMITS.privateInfo} defaultValue={d.private_info ?? ""}
@@ -418,5 +421,58 @@ export function FlameForm(p: { draft: Draft; cancel(): void; saved(id: string): 
       <button class="primary" disabled={busy}>{d.id ? "Enregistrer" : "Allumer la flamme"}</button>
       <button type="button" class="link" onClick={p.cancel}>Annuler</button>
     </form>
+  );
+}
+
+/* ---------- Villes ---------- */
+
+type CitiesProps = {
+  user: User | null; cities: City[]; go(c: City): void; login(): void; changed(): Promise<void>;
+  expired(e: unknown): void; next?(): void;
+};
+
+export function Cities(p: CitiesProps) {
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState<((q: string) => Hit[]) | null>(null);
+  const { busy, run, error, setError } = useAction(p.expired);
+  useEffect(() => { loadSearch().then((s) => setSearch(() => s), () => setError("La liste des villes n'a pas pu être chargée. Réessaie.")); }, []);
+  const hits = search && q.trim() ? search(q) : [];
+  const mine = (c: City) => p.cities.some((x) => x.lng === c.lng && x.lat === c.lat);
+  const change = (path: string, c: City) => run(async () => {
+    await api("POST", path, { name: c.name, country: c.country, lng: c.lng, lat: c.lat });
+    await p.changed();
+  });
+  return (
+    <>
+      <h2>{p.next ? "Tes villes" : "Villes"}</h2>
+      <p>{p.next ? "Ajoute les villes où tu veux sortir. Tu pourras les changer quand tu veux." : "Cherche une ville dans le monde entier."}</p>
+      <form onSubmit={(e) => { e.preventDefault(); if (hits[0]) p.go(hits[0]); }}>
+        <Field label="Rechercher une ville" id="city">
+          <input id="city" type="search" value={q} onInput={(e) => setQ(e.currentTarget.value)} autocomplete="off" spellcheck={false} placeholder="Lyon, Londres, Valence Espagne" />
+        </Field>
+      </form>
+      {error}
+      {q.trim() && !search && !error && <p>Chargement…</p>}
+      {q.trim() && search && !hits.length && <p class="none">Aucune ville trouvée. Essaie avec moins de lettres.</p>}
+      <ul class="cities" aria-live="polite">{hits.map((c) => (
+        <li key={`${c.lng},${c.lat}`}>
+          <button class="row" onClick={() => p.go(c)}><span><strong>{c.name}</strong><small>{fullName(c)}</small></span></button>
+          {mine(c) ? <small>Ajoutée</small>
+            : <button class="link" disabled={busy} aria-label={`Ajouter ${c.name}`} onClick={() => (p.user ? change("/cities", c) : p.login())}>Ajouter</button>}
+        </li>
+      ))}</ul>
+      {p.user && p.cities.length > 0 && <>
+        <h4>Mes villes</h4>
+        <ul class="cities">{p.cities.map((c) => (
+          <li key={`${c.lng},${c.lat}`}>
+            <button class="row" onClick={() => p.go(c)}><span><strong>{c.name}</strong><small>{countryName(c.country)}</small></span></button>
+            <button class="link" disabled={busy} aria-label={`Retirer ${c.name}`} onClick={() => change("/cities/remove", c)}>Retirer</button>
+          </li>
+        ))}</ul>
+      </>}
+      {!p.user && <p class="account">Connecte-toi pour garder tes villes.</p>}
+      <p class="account"><small>Liste des villes : <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>.</small></p>
+      {p.next && <button class="primary" onClick={p.next}>{p.cities.length ? "Continuer" : "Passer"}</button>}
+    </>
   );
 }

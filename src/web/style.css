@@ -24,11 +24,13 @@ header { position: fixed; z-index: 3; top: max(12px, env(safe-area-inset-top)); 
 .brand { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 0; color: var(--paper); font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
 .brand img { height: 32px; }
 nav { display: flex; gap: 6px; }
-nav button, .filters select { background: var(--paper); border: 0; border-radius: 12px; min-height: 44px; }
-nav button[aria-pressed=true] { background: var(--ink); color: var(--paper); box-shadow: inset 0 0 0 2px var(--paper); }
+nav button, .filters select, .filters button { background: var(--paper); border: 0; border-radius: 12px; min-height: 44px; }
+nav button[aria-pressed=true], .filters button[aria-pressed=true] { background: var(--ink); color: var(--paper); box-shadow: inset 0 0 0 2px var(--paper); }
 .badge { display: inline-grid; place-items: center; min-width: 22px; height: 22px; margin-left: 8px; padding: 0 6px; border-radius: 11px; background: var(--fire); color: #fff; font-size: 14px; }
 .filters { position: fixed; z-index: 2; top: calc(max(12px, env(safe-area-inset-top)) + 54px); left: 16px; display: flex; gap: 6px; }
-.filters select { padding: 0 10px; font-weight: 600; }
+.filters select { padding: 0 10px; font-weight: 600; min-width: 0; }
+.filters button { display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+.filters svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 
 /* Flammes : seuls transform et opacity sont animés, pour rester fluide sur téléphone. */
 .flame { position: absolute; width: 44px; height: 54px; min-height: 0; padding: 0; background: none; border-radius: 22px; }
@@ -46,6 +48,8 @@ nav button[aria-pressed=true] { background: var(--ink); color: var(--paper); box
 .flame.draft { cursor: grab; }
 .flame .label { position: absolute; top: calc(100% + 4px); left: 50%; translate: -50%; width: max-content; max-width: 170px; padding: 2px 8px; border-radius: 8px; background: var(--paper); font-size: 14px; line-height: 1.3; opacity: 0; pointer-events: none; }
 .near .flame .label, .flame:hover .label, .flame:focus-visible .label, .flame.selected .label { opacity: 1; }
+
+.many { position: absolute; left: 50%; top: 62%; translate: -50% -50%; min-width: 26px; padding: 0 6px; border-radius: 13px; background: var(--paper); font-size: 16px; line-height: 26px; }
 
 .primary { width: 100%; min-height: 52px; background: var(--fire); color: #fff; font-size: 18px; font-weight: 700; border-radius: 14px; }
 .primary:hover:not(:disabled) { background: #bd2f05; }
@@ -70,6 +74,14 @@ aside small { color: var(--soft); font-size: 15px; font-weight: 400; }
 .row strong, .row small { display: block; }
 .row strong { overflow-wrap: anywhere; }
 .row:hover strong { text-decoration: underline; }
+.cities { margin-top: 12px; }
+.cities li { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); }
+.cities .row { flex: 1; border: 0; }
+.cities .link, .cities li > small { flex: none; }
+.none { margin-top: 16px; }
+.private p + p { margin-top: 6px; }
+.private a { color: inherit; }
+.when small { font-weight: 400; }
 .account { margin-top: 32px; color: var(--soft); }
 
 .when { font-size: 18px; font-weight: 600; }
@@ -118,6 +130,8 @@ form > .primary { margin-top: 24px; }
   nav button { padding: 0 12px; }
   aside { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 62%; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
   .filters.covered { display: none; }
+  .filters { right: 16px; }
+  .filters select { flex: 1; }
   aside h2 { font-size: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

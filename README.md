@@ -1,6 +1,6 @@
 # Firecamp
 
-Une carte de Paris où chacun peut poser une flamme : un petit événement (course, pique-nique, jeux…) que tout le monde voit et peut demander à rejoindre. Le feu grandit à mesure que les places se remplissent, et s'éteint quand l'événement est terminé.
+Une carte du monde où chacun peut poser une flamme : un petit événement (course, pique-nique, jeux…) que tout le monde voit et peut demander à rejoindre. Le feu grandit à mesure que les places se remplissent, et s'éteint quand l'événement est terminé.
 
 ## Lancer en local
 
@@ -35,7 +35,8 @@ npx wrangler d1 execute firecamp --remote --command "UPDATE users SET is_admin =
 
 - `src/web` : interface (Preact, MapLibre)
 - `src/worker` : API (Hono)
-- `shared` : types, limites et contour de Paris, communs aux deux
+- `shared` : types et limites, communs aux deux ; `shared/laws.ts` contient les règles de rassemblement par ville et pays, avec leurs sources
+- `scripts/cities.mjs` : fabrique la liste des villes de la recherche
 - `migrations` : base de données
 
-Fond de carte : OpenFreeMap, OpenMapTiles, © contributeurs OpenStreetMap. Contour de Paris : IGN et INSEE, via france-geojson.
+Fond de carte : OpenFreeMap, OpenMapTiles, © contributeurs OpenStreetMap. Villes : GeoNames (CC BY 4.0) et Natural Earth.

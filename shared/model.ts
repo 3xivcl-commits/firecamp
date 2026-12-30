@@ -1,7 +1,4 @@
-import outline from "./paris.json";
-
-/** Contour de Paris (bois compris), en [lng, lat]. */
-export const PARIS = outline as [number, number][];
+import type { Rule } from "./laws.ts";
 
 export const CATEGORIES = {
   sport: "Sport",
@@ -14,7 +11,7 @@ export const CATEGORIES = {
 } as const;
 export type Category = keyof typeof CATEGORIES;
 
-export const LIMITS = { title: 70, description: 1000, privateInfo: 500, message: 300, reason: 500, places: 100, hours: 24 };
+export const LIMITS = { title: 70, description: 1000, privateInfo: 500, message: 300, reason: 500, hours: 24, cities: 20 };
 
 export type Status = "pending" | "accepted" | "refused";
 export type User = { id: string; name: string; is_admin?: boolean };
@@ -33,6 +30,8 @@ export type Flame = {
   starts_at: number;
   ends_at: number;
   places: number;
+  country: string;
+  tz: string;
   host: string;
   taken: number;
   is_host: boolean;
@@ -62,12 +61,5 @@ export type FlameInput = {
   places: number;
 };
 
-export function inParis(lng: number, lat: number): boolean {
-  let inside = false;
-  for (let i = 0, j = PARIS.length - 1; i < PARIS.length; j = i++) {
-    const [xi, yi] = PARIS[i];
-    const [xj, yj] = PARIS[j];
-    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
+export type Place = { country: string; tz: string; rule: Rule };
+export type City = { name: string; country: string; lng: number; lat: number };
