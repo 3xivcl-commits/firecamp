@@ -21,6 +21,14 @@ npm run check && npm test
 
 Sur Cloudflare (Workers et base D1), une fois connecté avec `npx wrangler login` : `npm run deploy`.
 
+## Modération
+
+Une flamme signalée par 3 personnes est masquée jusqu'à ce qu'un modérateur tranche, dans « Mes flammes » puis « Voir les signalements ». Pour nommer un modérateur :
+
+```bash
+npx wrangler d1 execute firecamp --remote --command "UPDATE users SET is_admin = 1 WHERE name = 'PSEUDO'"
+```
+
 ## Organisation
 
 - `src/web` : interface (Preact, MapLibre)
