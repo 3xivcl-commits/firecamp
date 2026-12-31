@@ -6,3 +6,4 @@ import { startLang } from "./i18n.ts";
 
 await startLang();
 render(<App />, document.getElementById("app")!);
+try { sessionStorage.removeItem("retry"); } catch { /* navigation privée */ }

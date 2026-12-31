@@ -3,6 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <script>
+      // Juste après une mise en ligne, un fichier peut manquer quelques secondes : on recharge, 5 fois au plus.
+      addEventListener("error", (e) => {
+        if (!/\/assets\//.test(e.target.src || e.target.href || "")) return;
+        try {
+          const n = Number(sessionStorage.getItem("retry") || 0);
+          if (n < 5) { sessionStorage.setItem("retry", n + 1); setTimeout(() => location.reload(), 2000); }
+        } catch {}
+      }, true);
+    </script>
     <title>Firecamp, les petits événements près de chez toi</title>
     <meta name="description" content="Pose une flamme sur la carte de ta ville, propose une sortie, et vois qui vient." />
     <meta name="theme-color" content="#ffd23f" />
