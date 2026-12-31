@@ -31,7 +31,7 @@ function useAction(expired?: (e: unknown) => void) {
 function Row({ f, open, note }: { f: Flame; open(id: string): void; note?: string }) {
   return (
     <li>
-      <button class="row" onClick={() => open(f.id)}>
+      <button class={`row tint ${f.category}`} onClick={() => open(f.id)}>
         <time>{hour(f.starts_at, f.tz)}</time>
         <span><strong>{f.title}</strong><small>{CATEGORIES[f.category]}, {note ?? left(f).toLowerCase()}</small></span>
       </button>
@@ -50,8 +50,8 @@ function Days({ flames, open, note }: { flames: Flame[]; open(id: string): void;
   ))}</>;
 }
 
-export function FlameList(p: { title: string; flames: Flame[]; open(id: string): void; empty: string }) {
-  return <><h2>{p.title}</h2>{p.flames.length ? <Days flames={p.flames} open={p.open} /> : <p>{p.empty}</p>}</>;
+export function FlameList(p: { title: string; flames: Flame[]; open(id: string): void; empty: string; children: ComponentChildren }) {
+  return <><h2>{p.title}</h2>{p.children}{p.flames.length ? <Days flames={p.flames} open={p.open} /> : <p>{p.empty}</p>}</>;
 }
 
 const STATUS: Record<Status, string> = {
@@ -284,9 +284,11 @@ export function Detail(p: DetailProps) {
 
   return (
     <>
+      <div class={`band tint ${f.category}`}>
       <h2>{f.title}</h2>
       <p class="when">{when(f)}{elsewhere(f.starts_at, f.tz) && <small> heure sur place, {hour(f.starts_at)} chez toi</small>}</p>
       <p class="by">{CATEGORIES[f.category]}, proposé par {f.is_host ? "toi" : <strong>{f.host}</strong>}, {countryName(f.country)}</p>
+      </div>
       <div class="gauge" role="img" aria-label={`${f.taken} sur ${f.places} places prises`}>
         <i style={{ width: `${(f.taken / f.places) * 100}%` }} />
       </div>

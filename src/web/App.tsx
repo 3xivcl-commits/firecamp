@@ -14,7 +14,7 @@ type View =
   | { at: "flame"; id: string }
   | { at: "form"; draft: Draft };
 
-const DATES = { all: "Dates", today: "Aujourd'hui", tomorrow: "Demain", weekend: "Ce week-end" };
+const DATES = { all: "Toutes les dates", today: "Aujourd'hui", tomorrow: "Demain", weekend: "Ce week-end" };
 type DateFilter = keyof typeof DATES;
 
 const fromHash = (): View => {
@@ -195,30 +195,12 @@ export function App() {
 
       <header>
         <button class="brand" onClick={close}><img src="/favicon.svg" alt="" />Firecamp</button>
-        <nav>
-          <button aria-pressed={view.at === "list"} onClick={() => setView({ at: "list" })}>Liste</button>
-          {user ? (
-            <button aria-pressed={view.at === "mine"} onClick={() => setView({ at: "mine" })}>
-              Mes flammes{pending > 0 && <b class="badge" aria-label={`${pending} nouveautés`}>{pending}</b>}
-            </button>
-          ) : (
-            <button aria-pressed={view.at === "auth"} onClick={() => setView({ at: "auth", then: { at: "map" } })}>Connexion</button>
-          )}
-        </nav>
+        {user ? (
+          <button class="me" aria-label={`Mes flammes${pending ? `, ${pending} nouveautés` : ""}`} aria-pressed={view.at === "mine"} onClick={() => setView({ at: "mine" })}>
+            {user.name[0].toUpperCase()}{pending > 0 && <b class="badge">{pending}</b>}
+          </button>
+        ) : <button class="login" onClick={() => setView({ at: "auth", then: { at: "map" } })}>Connexion</button>}
       </header>
-
-      <div class={"filters" + (panel && view.at !== "list" && view.at !== "cities" ? " covered" : "")}>
-        <button aria-pressed={view.at === "cities"} onClick={() => setView({ at: "cities" })}>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="M14 14l4 4" /></svg>Villes
-        </button>
-        <select id="f-date" aria-label="Date" value={date} onChange={(e) => setDate(e.currentTarget.value as DateFilter)}>
-          {Object.entries(DATES).map(([k, v]) => <option value={k}>{v}</option>)}
-        </select>
-        <select id="f-cat" aria-label="Catégorie" value={category} onChange={(e) => setCategory(e.currentTarget.value as Category | "all")}>
-          <option value="all">Envies</option>
-          {Object.entries(CATEGORIES).map(([k, v]) => <option value={k}>{v}</option>)}
-        </select>
-      </div>
 
       {view.at === "placing" ? (
         <div class="hint" role="status">
@@ -226,12 +208,15 @@ export function App() {
           <button onClick={close}>Annuler</button>
         </div>
       ) : !panel && (
-        <div class="bottom">
-          {loaded && !offline && shown.length === 0 && (
-            <p class="empty">{flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme par ici. Allume la première !"}</p>
-          )}
-          <button class="primary light" onClick={() => needUser({ at: "placing" })}>Poser une flamme</button>
-        </div>
+        <nav class="dock">
+          <button onClick={() => setView({ at: "cities" })}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5l5 5" /></svg>Villes
+          </button>
+          <button class="light" onClick={() => needUser({ at: "placing" })}><img src="/favicon.svg" alt="" />Allumer</button>
+          <button onClick={() => setView({ at: "list" })}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>Sorties
+          </button>
+        </nav>
       )}
 
       {panel && (
@@ -239,8 +224,18 @@ export function App() {
           {view.at !== "code" && <button class="close" onClick={close} aria-label="Fermer">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" /></svg>
           </button>}
-          {view.at === "list" && <FlameList title="Les flammes ici" flames={shown} open={open}
-            empty={flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme par ici. Allume la première !"} />}
+          {view.at === "list" && <FlameList title="Sorties par ici" flames={shown} open={open}
+            empty={!loaded || offline ? "" : flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme par ici pour l'instant. Allume la première !"}>
+            <div class="filters">
+              <select id="f-date" aria-label="Date" value={date} onChange={(e) => setDate(e.currentTarget.value as DateFilter)}>
+                {Object.entries(DATES).map(([k, v]) => <option value={k}>{v}</option>)}
+              </select>
+              <select id="f-cat" aria-label="Catégorie" value={category} onChange={(e) => setCategory(e.currentTarget.value as Category | "all")}>
+                <option value="all">Toutes les envies</option>
+                {Object.entries(CATEGORIES).map(([k, v]) => <option value={k}>{v}</option>)}
+              </select>
+            </div>
+          </FlameList>}
           {view.at === "mine" && user && <Mine user={user} mine={mine} notices={notices} open={open} logout={logout}
             moderate={() => setView({ at: "moderation" })} />}
           {view.at === "cities" && <Cities user={user} cities={cities} expired={expired} go={(c) => { goTo(c); if (!view.then) close(); }}

@@ -34,7 +34,7 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
     return new Response(request.method === "HEAD" ? null : file[0], { headers: {
       "content-type": file[1],
-      "cache-control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : path === "/cities.json" ? "public, max-age=86400" : "no-cache",
+      "cache-control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : path.endsWith("s.json") ? "public, max-age=86400" : "no-cache",
       "x-content-type-options": "nosniff",
     } });
   },

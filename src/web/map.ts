@@ -3,6 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import type { Flame } from "../../shared/model.ts";
 
 const FLAME = `<span class="glow"></span><svg viewBox="0 0 40 50" aria-hidden="true">
+<path class="f0" d="M21 1c3 9 15 15 15 30a16 16 0 0 1-32 2c0-7 4-10 6-16 2 3 3 5 3 8 6-5 9-13 8-24z"/>
 <path class="f1" d="M21 1c3 9 15 15 15 30a16 16 0 0 1-32 2c0-7 4-10 6-16 2 3 3 5 3 8 6-5 9-13 8-24z"/>
 <path class="f2" d="M21 13c1 7 10 10 10 20a11 11 0 0 1-22 1c0-6 4-8 5-12 2 2 2 4 2 5 4-3 5-8 5-14z"/>
 <path class="f3" d="M20 26c1 4 5 6 5 11a5.5 5.5 0 0 1-11 0c0-4 2-4 3-7l1 2c2-1 2-3 2-6z"/></svg>`;
@@ -11,31 +12,45 @@ const FONT = ["Noto Sans Regular"];
 const width = (a: number, b: number): any => ["interpolate", ["exponential", 1.5], ["zoom"], 11, a, 17, b];
 const name: any = ["coalesce", ["get", "name:fr"], ["get", "name"]];
 
-const INK = "#292421";
+// « 10e Arrondissement » devient « 10e ».
+const cut: any = ["index-of", " Arrondissement", name];
+const short: any = ["case", [">", cut, 0], ["slice", name, 0, cut], name];
+const NAVY = "#17305c", CREAM = "#fff3d6";
 const isClass = (...names: string[]): any => ["in", ["get", "class"], ["literal", names]];
-const label = (color: string) => ({ "text-color": color, "text-halo-color": INK, "text-halo-width": 1.5 });
+const label = (color = NAVY) => ({ "text-color": color, "text-halo-color": CREAM, "text-halo-width": 1.6 });
 
-// Fond OpenFreeMap (données OpenStreetMap), dessiné avec nos couleurs.
+// Fond OpenFreeMap (données OpenStreetMap). De loin, les pays sont colorés comme sur un globe d'école ;
+// ces couleurs s'effacent en approchant pour laisser place au plan de la ville.
 const style: StyleSpecification = {
   version: 8,
   projection: { type: "globe" },
   glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
-  sources: { osm: { type: "vector", url: "https://tiles.openfreemap.org/planet" } },
+  sources: {
+    osm: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
+    countries: { type: "geojson", data: "/countries.json" },
+  },
   layers: [
-    { id: "land", type: "background", paint: { "background-color": "#342e2a" } },
-    { id: "green", type: "fill", source: "osm", "source-layer": "landcover", filter: isClass("wood", "grass"), paint: { "fill-color": "#35402f" } },
-    { id: "park", type: "fill", source: "osm", "source-layer": "park", minzoom: 9, paint: { "fill-color": "#35402f" } },
-    { id: "water", type: "fill", source: "osm", "source-layer": "water", paint: { "fill-color": "#1d4650" } },
-    { id: "building", type: "fill", source: "osm", "source-layer": "building", minzoom: 14, paint: { "fill-color": "#3e3732" } },
-    { id: "minor", type: "line", source: "osm", "source-layer": "transportation", minzoom: 12.5, filter: isClass("minor", "service", "path"), paint: { "line-color": "#4b433d", "line-width": width(0.3, 6) } },
-    { id: "major", type: "line", source: "osm", "source-layer": "transportation", minzoom: 7, filter: isClass("motorway", "trunk", "primary", "secondary", "tertiary"), layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#5a5049", "line-width": width(0.8, 12) } },
-    { id: "border", type: "line", source: "osm", "source-layer": "boundary", filter: ["all", ["==", ["get", "admin_level"], 2], ["!=", ["get", "maritime"], 1]], paint: { "line-color": "#8a7a6d", "line-width": 1 } },
-    { id: "street", type: "symbol", source: "osm", "source-layer": "transportation_name", minzoom: 14, layout: { "symbol-placement": "line", "text-field": name, "text-font": FONT, "text-size": 12 }, paint: label("#c3b5a8") },
-    { id: "metro", type: "symbol", source: "osm", "source-layer": "poi", minzoom: 14, filter: ["all", ["==", ["get", "class"], "railway"], ["==", ["get", "subclass"], "subway"]], layout: { "text-field": ["concat", "M  ", name], "text-font": FONT, "text-size": 12, "text-max-width": 9 }, paint: label("#9fd0d8") },
-    { id: "area", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("suburb", "quarter", "neighbourhood"), minzoom: 12, maxzoom: 15, layout: { "text-field": name, "text-font": FONT, "text-size": 13, "text-max-width": 8 }, paint: label("#d9cbbd") },
-    { id: "town", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("town", "village"), minzoom: 8, maxzoom: 14, layout: { "text-field": name, "text-font": FONT, "text-size": 13 }, paint: label("#c3b5a8") },
-    { id: "city", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("city"), minzoom: 4, maxzoom: 12, layout: { "text-field": name, "text-font": FONT, "text-size": ["interpolate", ["linear"], ["zoom"], 4, 12, 10, 18], "symbol-sort-key": ["get", "rank"] }, paint: label("#fff8ef") },
-    { id: "country", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("country"), minzoom: 1, maxzoom: 7, layout: { "text-field": name, "text-font": FONT, "text-size": 13, "text-max-width": 7, "symbol-sort-key": ["get", "rank"] }, paint: label("#d9cbbd") },
+    { id: "land", type: "background", paint: { "background-color": CREAM } },
+    { id: "countries", type: "fill", source: "countries", maxzoom: 7, paint: {
+      "fill-antialias": false,
+      "fill-color": ["match", ["get", "c"], 1, "#ffa8c5", 2, "#9ddc8c", 3, "#ffb27a", 4, "#c7b5ff", 5, "#fff0a8", 6, "#ff9285", "#b9ecd6"],
+      "fill-opacity": ["interpolate", ["linear"], ["zoom"], 4, 1, 7, 0],
+    } },
+    { id: "green", type: "fill", source: "osm", "source-layer": "landcover", minzoom: 6, filter: isClass("wood", "grass"), paint: { "fill-color": "#b5e39a" } },
+    { id: "park", type: "fill", source: "osm", "source-layer": "park", minzoom: 9, paint: { "fill-color": "#b5e39a" } },
+    { id: "water", type: "fill", source: "osm", "source-layer": "water", paint: { "fill-color": "#3fc1dd" } },
+    { id: "building", type: "fill", source: "osm", "source-layer": "building", minzoom: 14, paint: { "fill-color": "#f7dfae" } },
+    { id: "minor", type: "line", source: "osm", "source-layer": "transportation", minzoom: 12.5, filter: isClass("minor", "service", "path"), paint: { "line-color": "#ffffff", "line-width": width(0.5, 7) } },
+    { id: "major", type: "line", source: "osm", "source-layer": "transportation", minzoom: 7, filter: isClass("motorway", "trunk", "primary", "secondary", "tertiary"), layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#ffcf70", "line-width": width(0.8, 12) } },
+    { id: "border", type: "line", source: "osm", "source-layer": "boundary", filter: ["all", ["==", ["get", "admin_level"], 2], ["!=", ["get", "maritime"], 1]], paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1, 6, 2.5] } },
+    { id: "street", type: "symbol", source: "osm", "source-layer": "transportation_name", minzoom: 14, layout: { "symbol-placement": "line", "text-field": name, "text-font": FONT, "text-size": 12 }, paint: label("#5a5470") },
+    { id: "metro", type: "symbol", source: "osm", "source-layer": "poi", minzoom: 14.5, filter: ["all", ["==", ["get", "class"], "railway"], ["==", ["get", "subclass"], "subway"]], layout: { "text-field": ["concat", "M  ", name], "text-font": FONT, "text-size": 12, "text-max-width": 9 }, paint: label("#0b6f8a") },
+    { id: "quarter", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("quarter", "neighbourhood"), minzoom: 13.5, maxzoom: 15.5, layout: { "text-field": name, "text-font": FONT, "text-size": 13, "text-max-width": 8, "text-padding": 16 }, paint: label("#5a5470") },
+    { id: "suburb", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("suburb"), minzoom: 11.5, maxzoom: 15, layout: { "text-field": short, "text-font": FONT, "text-size": 15, "text-max-width": 8, "text-padding": 10 }, paint: label() },
+    { id: "town", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("town", "village"), minzoom: 9, maxzoom: 14, layout: { "text-field": name, "text-font": FONT, "text-size": 13 }, paint: label() },
+    { id: "city", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("city"), minzoom: 5, maxzoom: 12, layout: { "text-field": name, "text-font": FONT, "text-size": ["interpolate", ["linear"], ["zoom"], 5, 13, 10, 19], "text-padding": 12, "symbol-sort-key": ["get", "rank"] }, paint: label() },
+    // Pas de noms sur le globe vu de loin.
+    { id: "country", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("country"), minzoom: 2.6, maxzoom: 6, layout: { "text-field": name, "text-font": FONT, "text-size": 14, "text-max-width": 7, "text-padding": 14, "symbol-sort-key": ["get", "rank"] }, paint: label() },
   ],
 };
 
@@ -56,11 +71,17 @@ export type WorldMap = ReturnType<typeof createMap>;
 export function createMap(container: HTMLElement, on: { flame(id: string): void; point(lng: number, lat: number): void; move(box: Box): void }) {
   const saved = savedView();
   const map = new maplibregl.Map({
-    container, style, ...(saved ?? { center: [10, 30], zoom: innerWidth < 760 ? 1 : 1.9 }),
+    container, style, ...(saved ?? { center: [10, 25], zoom: innerWidth < 760 ? 1.15 : 2 }),
     minZoom: 0.8, maxZoom: 18, dragRotate: false, pitchWithRotate: false, attributionControl: false,
   });
   map.touchZoomRotate.disableRotation();
-  map.addControl(new maplibregl.AttributionControl({ compact: false }), "bottom-left");
+  map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
+  // MapLibre déplie les crédits en les recevant : on les replie derrière leur bouton « i ».
+  map.once("load", () => {
+    const credits = container.querySelector(".maplibregl-ctrl-attrib");
+    credits?.removeAttribute("open");
+    credits?.classList.remove("maplibregl-compact-show");
+  });
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
   map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "bottom-right");
   map.on("click", (ev) => on.point(ev.lngLat.lng, ev.lngLat.lat));
@@ -73,7 +94,23 @@ export function createMap(container: HTMLElement, on: { flame(id: string): void;
     if (map.getZoom() < 4 || b.getEast() - b.getWest() >= 360) return null;
     return { w: wrap(b.getWest()), s: b.getSouth(), e: wrap(b.getEast()), n: b.getNorth() };
   };
+
+  // À la première visite, le globe tourne doucement jusqu'au premier geste.
+  let spinning = !saved && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const stop = () => { spinning = false; };
+  for (const e of ["pointerdown", "keydown", "wheel"]) addEventListener(e, stop, { once: true, passive: true });
+  let then = 0;
+  const spin = (t: number) => {
+    if (!spinning) return;
+    const c = map.getCenter();
+    if (then) map.jumpTo({ center: [c.lng + Math.min(t - then, 50) * 0.004, c.lat] });
+    then = t;
+    requestAnimationFrame(spin);
+  };
+  map.once("load", () => requestAnimationFrame(spin));
+
   map.on("moveend", () => {
+    if (spinning) return;
     const c = map.getCenter();
     try { localStorage.setItem(VIEW, JSON.stringify({ center: [wrap(c.lng), c.lat], zoom: map.getZoom() })); } catch { /* navigation privée */ }
     on.move(box());
@@ -134,12 +171,12 @@ export function createMap(container: HTMLElement, on: { flame(id: string): void;
   }
 
   return {
-    remove: () => map.remove(),
+    remove: () => { stop(); map.remove(); },
     box,
     zoom: () => map.getZoom(),
     hadView: !!saved,
     render(flames: Flame[], selected: string | null) { last = { flames, selected }; draw(); },
-    fly: (lng: number, lat: number, zoom: number) => map.flyTo({ center: [lng, lat], zoom, maxDuration: 3500 }),
+    fly(lng: number, lat: number, zoom: number) { stop(); map.flyTo({ center: [lng, lat], zoom, maxDuration: 3500 }); },
     draft(at: { lng: number; lat: number } | null, moved?: (lng: number, lat: number) => void) {
       draft?.remove();
       draft = null;
@@ -152,6 +189,7 @@ export function createMap(container: HTMLElement, on: { flame(id: string): void;
     },
     /** Centre un point dans la partie de carte que le panneau laisse visible. */
     focus(lng: number, lat: number, minZoom = 13.5) {
+      stop();
       const phone = innerWidth < 760;
       map[Math.abs(map.getZoom() - minZoom) > 5 ? "flyTo" : "easeTo"]({
         center: [lng, lat], zoom: Math.max(map.getZoom(), minZoom), duration: Math.abs(map.getZoom() - minZoom) > 5 ? 2200 : 600,
