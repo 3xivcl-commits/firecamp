@@ -1,12 +1,8 @@
 /// <reference types="vite/client" />
 import type { ComponentChildren } from "preact";
+import { LANGS } from "../../shared/model.ts";
 
 /** Les textes sont écrits en français dans le code ; langs/xx.json donne leur traduction, texte par texte. */
-export const LANGS: Record<string, string> = {
-  fr: "Français", en: "English", es: "Español", pt: "Português", de: "Deutsch", it: "Italiano", nl: "Nederlands", pl: "Polski",
-  ro: "Română", cs: "Čeština", sv: "Svenska", el: "Ελληνικά", tr: "Türkçe", ru: "Русский", uk: "Українська", ar: "العربية",
-  hi: "हिन्दी", zh: "简体中文", ja: "日本語", ko: "한국어", vi: "Tiếng Việt", id: "Bahasa Indonesia",
-};
 const files = import.meta.glob<Record<string, string>>("./langs/*.json", { import: "default" });
 
 /** Phrases composées par le serveur, qui les envoie en français. */

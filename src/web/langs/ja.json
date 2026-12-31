@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "満員です。この人を承認するには募集人数を増やしてください。",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "このブラウザは通知に対応していません。",
  "Cette personne n'existe pas.": "この人は存在しません。",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "この通報は送信済みか、今日の通報が多すぎます。"
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "この通報は送信済みか、今日の通報が多すぎます。",
+ "Traduit automatiquement.": "自動翻訳です。",
+ "Voir la traduction": "翻訳を見る",
+ "Voir l'original": "原文を見る",
+ "Traduire avec Google": "Googleで翻訳",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "今日はこのネットワークから作成されたアカウントが多すぎます。明日もう一度お試しください。",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "今日は火をつけた回数が多すぎます。明日もう一度お試しください。",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "新しいアカウントは最初の24時間、同時に一つの炎しかともせません。",
+ "Tu organises déjà une flamme à cette heure-là.": "その時間にはすでに別の炎を主催しています。"
 }

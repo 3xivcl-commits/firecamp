@@ -47,3 +47,12 @@ Les textes sont en français dans le code, entourés de `t("…")`. `src/web/lan
 Après un ajout, `node scripts/textes.mjs` liste les textes et `npm test` signale ceux qui manquent. Pour une nouvelle langue :
 un fichier dans `langs/` et une ligne dans `LANGS` (`src/web/i18n.ts`). La modération reste en français, et le détail des lois existe
 en français et en anglais seulement (`shared/laws.ts`).
+
+## Traduction des flammes et limites
+
+Titres et descriptions sont traduits par Workers AI (`src/worker/translate.ts`), en anglais dès la publication puis dans une autre langue à la
+première demande, et gardés dans `translations`. Si le quota gratuit est épuisé, le texte d'origine reste affiché avec un lien Google Traduction.
+Les infos réservées et les messages ne sont jamais envoyés à la traduction.
+
+Contre l'inondation (`MAX_ACTIVE`, `PER_DAY` dans `src/worker/index.ts`) : 3 flammes allumées par personne (1 pendant les premières 24 h du compte),
+jamais deux au même moment, 5 créations par jour, 15 par réseau, et 20 nouveaux comptes par jour et par réseau.

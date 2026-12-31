@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "Dolu. Bu kişiyi kabul etmek için yer ekle.",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "Bu tarayıcı bildirimleri desteklemiyor.",
  "Cette personne n'existe pas.": "Böyle biri yok.",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Bu şikâyeti zaten gönderdin veya bugün çok fazla şikâyet gönderdin."
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Bu şikâyeti zaten gönderdin veya bugün çok fazla şikâyet gönderdin.",
+ "Traduit automatiquement.": "Otomatik çevrildi.",
+ "Voir la traduction": "Çeviriyi gör",
+ "Voir l'original": "Aslını gör",
+ "Traduire avec Google": "Google ile çevir",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "Bugün bu ağdan çok fazla hesap oluşturuldu. Yarın tekrar dene.",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "Bugün çok fazla ateş yakıldı. Yarın tekrar dene.",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "Yeni bir hesap ilk 24 saatte aynı anda yalnızca bir ateş yakabilir.",
+ "Tu organises déjà une flamme à cette heure-là.": "O saatte zaten bir ateş düzenliyorsun."
 }

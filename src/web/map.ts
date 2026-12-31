@@ -170,8 +170,8 @@ export function createMap(container: HTMLElement, on: { flame(id: string): void;
         markers.set(key, m);
       }
       m.marker.setLngLat([f.lng, f.lat]);
-      m.label.textContent = many ? String(list.length) : f.title;
-      m.el.setAttribute("aria-label", many ? `${t("Zoomer")} (${list.length})` : `${f.title}, ${t("places prises : {n} sur {total}", { n: f.taken, total: f.places })}`);
+      m.label.textContent = many ? String(list.length) : f.translated ?? f.title;
+      m.el.setAttribute("aria-label", many ? `${t("Zoomer")} (${list.length})` : `${f.translated ?? f.title}, ${t("places prises : {n} sur {total}", { n: f.taken, total: f.places })}`);
       // Le feu grandit quand les gens rejoignent.
       m.el.style.setProperty("--size", String(many ? 1.4 : 0.8 + 0.6 * (f.taken / f.places)));
       m.el.classList.toggle("selected", f.id === selected);

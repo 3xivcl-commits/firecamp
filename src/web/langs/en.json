@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "It's full. Add spots to accept this person.",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "This browser doesn't support notifications.",
  "Cette personne n'existe pas.": "This person doesn't exist.",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "You've already sent this report, or too many reports today."
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "You've already sent this report, or too many reports today.",
+ "Traduit automatiquement.": "Translated automatically.",
+ "Voir la traduction": "See translation",
+ "Voir l'original": "See original",
+ "Traduire avec Google": "Translate with Google",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "Too many accounts created from this network today. Try again tomorrow.",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "Too many flames lit today. Try again tomorrow.",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "A new account can only have one flame lit at a time for its first 24 hours.",
+ "Tu organises déjà une flamme à cette heure-là.": "You're already hosting a flame at that time."
 }

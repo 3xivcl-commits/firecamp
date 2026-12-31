@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "Місць немає. Додай місця, щоб прийняти цю людину.",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "Цей браузер не підтримує сповіщень.",
  "Cette personne n'existe pas.": "Такої людини немає.",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Цю скаргу вже надіслано, або сьогодні їх було забагато."
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Цю скаргу вже надіслано, або сьогодні їх було забагато.",
+ "Traduit automatiquement.": "Перекладено автоматично.",
+ "Voir la traduction": "Показати переклад",
+ "Voir l'original": "Показати оригінал",
+ "Traduire avec Google": "Перекласти в Google",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "Сьогодні з цієї мережі створено забагато акаунтів. Спробуй завтра.",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "Сьогодні запалено забагато вогників. Спробуй завтра.",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "У перші 24 години новий акаунт може мати лише один запалений вогник.",
+ "Tu organises déjà une flamme à cette heure-là.": "На цей час у тебе вже є вогник."
 }

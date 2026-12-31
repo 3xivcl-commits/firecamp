@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import {
   CATEGORIES, LIMITS,
-  type Category, type City, type Flame, type FlameDetail, type FlameInput, type Notice, type Place, type Report, type Status, type User,
+  type Category, type City, type Flame, type FlameDetail, type FlameInput, type Notice, type Place, type Report, type Status, type Translation, type User,
 } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
 import { enablePush, disablePush, pushState, type PushState } from "./push.ts";
@@ -32,7 +32,7 @@ function Row({ f, open, note }: { f: Flame; open(id: string): void; note?: strin
     <li>
       <button class={`row tint ${f.category}`} onClick={() => open(f.id)}>
         <time>{hour(f.starts_at, f.tz)}</time>
-        <span><strong>{f.title}</strong><small>{t(CATEGORIES[f.category])}, {note ?? left(f)}</small></span>
+        <span><strong>{f.translated ?? f.title}</strong><small>{t(CATEGORIES[f.category])}, {note ?? left(f)}</small></span>
       </button>
     </li>
   );
@@ -254,6 +254,8 @@ export function Detail(p: DetailProps) {
   const [missing, setMissing] = useState("");
   const [asking, setAsking] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [original, setOriginal] = useState(false);
+  const [failed, setFailed] = useState(false);
   const { busy, run, error } = useAction(p.expired);
   const url = `/flames/${p.id}`;
 
@@ -266,6 +268,19 @@ export function Detail(p: DetailProps) {
     return () => { live = false; };
   }, [p.version]);
 
+  // Traduction à la volée si personne n'a encore ouvert cette flamme dans cette langue.
+  const wanted = !!f && !f.is_host && f.lang !== lang && f.translation?.lang !== lang;
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    api<{ source: string; translation: Translation | null; failed?: boolean }>("POST", url + "/translate").then((r) => {
+      if (!live) return;
+      if (r.failed) setFailed(true);
+      else setF((x) => x && { ...x, lang: r.source, translation: r.translation });
+    }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [wanted, f?.title, f?.description]);
+
   if (missing) return <><h2>{t("Plus de feu ici")}</h2><p>{missing}</p></>;
   if (!f) return <p>{t("Chargement…")}</p>;
 
@@ -273,6 +288,7 @@ export function Detail(p: DetailProps) {
     run(async () => { await api(method, url + path, data); await p.changed(); setAsking(false); setConfirm(false); });
   const full = f.taken >= f.places;
   const over = f.ends_at <= Date.now();
+  const said = f.translation && !original ? f.translation : f;
   const share = async () => {
     const link = `${location.origin}/#flamme=${f.id}`;
     try {
@@ -284,7 +300,7 @@ export function Detail(p: DetailProps) {
   return (
     <>
       <div class={`band tint ${f.category}`}>
-      <h2>{f.title}</h2>
+      <h2>{said.title}</h2>
       <p class="when">{when(f)}{elsewhere(f.starts_at, f.tz) && <small> {t("heure sur place, {time} chez toi", { time: hour(f.starts_at) })}</small>}</p>
       <p class="by">{f.is_host ? t("{category}, proposé par toi, {country}", { category: t(CATEGORIES[f.category]), country: countryName(f.country) })
         : tx("{category}, proposé par {name}, {country}", { category: t(CATEGORIES[f.category]), name: <strong>{f.host}</strong>, country: countryName(f.country) })}</p>
@@ -293,7 +309,10 @@ export function Detail(p: DetailProps) {
         <i style={{ width: `${(f.taken / f.places) * 100}%` }} />
       </div>
       <p class="count"><strong>{left(f)}</strong> <span>{t("places prises : {n} sur {total}", { n: f.taken, total: f.places })}</span></p>
-      <p class="text">{f.description}</p>
+      <p class="text">{said.description}</p>
+      {f.translation && <p class="translated"><small>{t("Traduit automatiquement.")}</small> <button class="link" onClick={() => setOriginal(!original)}>{original ? t("Voir la traduction") : t("Voir l'original")}</button></p>}
+      {!f.translation && failed && wanted && <a class="link" target="_blank" rel="noopener noreferrer"
+        href={`https://translate.google.com/?sl=auto&tl=${lang === "zh" ? "zh-CN" : lang}&text=${encodeURIComponent(`${f.title}\n\n${f.description}`)}`}>{t("Traduire avec Google")}</a>}
 
       {f.private_info && <div class="private"><h3>{t("Réservé aux participants")}</h3><p class="text">{f.private_info}</p></div>}
       {!f.is_host && f.participants && <><h3>{t("Qui vient")}</h3><p>{f.participants.join(", ")}</p></>}

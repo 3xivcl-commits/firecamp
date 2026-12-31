@@ -7,7 +7,9 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "firecamp", "database_id": "69c23739-3fea-48ba-b5c5-25562fa85eb0", "migrations_dir": "migrations" }
   ],
+  "ai": { "binding": "AI" },
   "ratelimits": [
-    { "name": "AUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+    { "name": "AUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "TRANSLATE_LIMIT", "namespace_id": "1002", "simple": { "limit": 15, "period": 60 } }
   ]
 }

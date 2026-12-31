@@ -1,21 +1,24 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import type { D1Database, RateLimit } from "@cloudflare/workers-types";
+import type { Ai, D1Database, RateLimit } from "@cloudflare/workers-types";
 import {
-  CATEGORIES, LIMITS,
-  type City,  type Flame, type FlameDetail, type FlameInput, type JoinRequest, type Notice, type Report, type User,
+  CATEGORIES, LANGS, LIMITS,
+  type City,  type Flame, type FlameDetail, type FlameInput, type JoinRequest, type Notice, type Report, type Translation, type User,
 } from "../../shared/model.ts";
 import { checkPassword, hashPassword, hashRecovery, hashToken, newRecoveryCode, newToken } from "./auth.ts";
 import { placeAt } from "./place.ts";
+import { translate } from "./translate.ts";
 import { push, validEndpoint, vapid } from "./push.ts";
 
-type App = { Bindings: { DB: D1Database; AUTH_LIMIT?: RateLimit }; Variables: { user: User | null } };
+type App = { Bindings: { DB: D1Database; AUTH_LIMIT?: RateLimit; TRANSLATE_LIMIT?: RateLimit; AI?: Ai }; Variables: { user: User | null } };
 type Ctx = Context<App>;
 
 const DAY = 86_400_000;
 const SESSION = 30 * DAY;
-const MAX_ACTIVE = 5;
+// Contre l'inondation de la carte. Les seuils par réseau sont larges : un opérateur mobile partage une adresse entre beaucoup de gens.
+const MAX_ACTIVE = 3;
+const PER_DAY = { flames: 5, networkFlames: 15, networkSignups: 20 };
 /** Une flamme signalée par autant de personnes est masquée en attendant la modération. */
 const HIDE_AFTER = 3;
 const COOKIE = "firecamp";
@@ -64,6 +67,24 @@ function text(v: unknown, label: string, max: number, min = 0): string {
   return s;
 }
 
+/** Empreinte du réseau, sans garder l'adresse IP. En IPv6, un foyer a tout un bloc /64. */
+async function network(c: Ctx) {
+  const ip = c.req.header("cf-connecting-ip");
+  if (!ip) return null;
+  const [head, tail] = ip.split("::");
+  const groups = head.split(":");
+  const block = !ip.includes(":") ? ip : (tail === undefined ? groups : [...groups, "0", "0", "0", "0"]).slice(0, 4).join(":");
+  await c.env.DB.prepare("INSERT OR IGNORE INTO settings VALUES ('network-salt', ?)").bind(newToken()).run();
+  const salt = await c.env.DB.prepare("SELECT value FROM settings WHERE key = 'network-salt'").first<string>("value");
+  return hashToken(`${salt}:${block}`);
+}
+const traced = async (c: Ctx, key: string) =>
+  (await c.env.DB.prepare("SELECT COUNT(*) AS n FROM traces WHERE key = ? AND at > ?").bind(key, Date.now() - DAY).first<number>("n")) ?? 0;
+const trace = (c: Ctx, keys: string[]) => c.env.DB.batch([
+  c.env.DB.prepare("DELETE FROM traces WHERE at < ?").bind(Date.now() - DAY),
+  ...keys.map((k) => c.env.DB.prepare("INSERT INTO traces VALUES (?, ?)").bind(k, Date.now())),
+]);
+
 /* ---------- Comptes ---------- */
 
 async function openSession(c: Ctx, user: User, extra = {}) {
@@ -97,11 +118,14 @@ app.post("/signup", async (c) => {
   const { name, password } = await credentials(c);
   if (!/^[\p{L}\p{N}_.-]{3,20}$/u.test(name)) fail(400, "Pseudo : 3 à 20 lettres, chiffres, points ou tirets.");
   if (password.length < 8) fail(400, "Mot de passe : au moins 8 caractères.");
+  const net = await network(c);
+  if (net && (await traced(c, `signup:${net}`)) >= PER_DAY.networkSignups) fail(429, "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.");
   const user = { id: crypto.randomUUID(), name };
   const code = newRecoveryCode();
   const r = await c.env.DB.prepare("INSERT OR IGNORE INTO users (id, name, password, created_at, recovery) VALUES (?, ?, ?, ?, ?)")
     .bind(user.id, name, await hashPassword(password), Date.now(), await hashRecovery(code)).run();
   if (!r.meta.changes) fail(409, "Ce pseudo est déjà pris.");
+  if (net) await trace(c, [`signup:${net}`]);
   return openSession(c, user, { code });
 });
 
@@ -137,9 +161,15 @@ app.post("/logout", async (c) => {
 
 /* ---------- Flammes ---------- */
 
+/** Langue du visiteur ; vient d'une liste fermée, on peut donc l'écrire dans la requête SQL. */
+const langOf = (c: Ctx) => { const l = c.req.header("x-lang") ?? ""; return Object.hasOwn(LANGS, l) ? l : "en"; };
+
 // ?1 = utilisateur courant (ou chaîne vide)
-const SELECT = `
-  SELECT f.id, f.title, f.category, f.description, f.lng, f.lat, f.starts_at, f.ends_at, f.places, f.country, f.tz,
+const select = (lang: string) => `
+  SELECT f.id, f.title, f.category, f.description, f.lng, f.lat, f.starts_at, f.ends_at, f.places, f.country, f.tz, f.lang,
+    CASE WHEN f.host_id <> ?1 AND f.lang <> '${lang}' THEN COALESCE(
+      (SELECT title FROM translations t WHERE t.flame_id = f.id AND t.lang = '${lang}'),
+      (SELECT title FROM translations t WHERE t.flame_id = f.id AND t.lang = 'en')) END AS translated,
     u.name AS host, f.host_id = ?1 AS is_host,
     (SELECT COUNT(*) FROM requests r WHERE r.flame_id = f.id AND r.status = 'accepted') AS taken,
     (SELECT status FROM requests r WHERE r.flame_id = f.id AND r.user_id = ?1) AS my_status,
@@ -182,7 +212,7 @@ app.get("/flames", async (c) => {
   const box = ["w", "s", "e", "n"].map((k) => Number(c.req.query(k) || NaN));
   const [w, s, e, n] = box.every(Number.isFinite) ? box : [-180, -90, 180, 90];
   const { results } = await c.env.DB.prepare(
-    `${SELECT} WHERE f.ends_at > ?2 AND f.lat BETWEEN ?4 AND ?6
+    `${select(langOf(c))} WHERE f.ends_at > ?2 AND f.lat BETWEEN ?4 AND ?6
        AND (CASE WHEN ?3 <= ?5 THEN f.lng BETWEEN ?3 AND ?5 ELSE f.lng >= ?3 OR f.lng <= ?5 END)
        AND ${VISIBLE} ORDER BY f.starts_at LIMIT 500`,
   ).bind(c.get("user")?.id ?? "", Date.now(), w, s, e, n).all<Flame>();
@@ -193,17 +223,57 @@ app.get("/place", (c) => c.json(placeAt(Number(c.req.query("lng") || NaN), Numbe
 
 app.get("/mine", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `${SELECT} WHERE f.ends_at > ?2 AND ${VISIBLE} AND (f.host_id = ?1
+    `${select(langOf(c))} WHERE f.ends_at > ?2 AND ${VISIBLE} AND (f.host_id = ?1
        OR EXISTS (SELECT 1 FROM requests r WHERE r.flame_id = f.id AND r.user_id = ?1)) ORDER BY f.starts_at`,
   ).bind(me(c).id, Date.now()).all<Flame>();
   return c.json(results.map(clean));
 });
 
+/** Traduction gardée dans cette langue, sinon en anglais. */
+const stored = (c: Ctx, id: string, lang: string) =>
+  c.env.DB.prepare("SELECT lang, title, description FROM translations WHERE flame_id = ?1 AND lang IN (?2, 'en') ORDER BY lang = ?2 DESC LIMIT 1")
+    .bind(id, lang).first<Translation>();
+
+async function translateFlame(c: Ctx, id: string, text: { title: string; description: string }, lang: string) {
+  const t = await translate(c.env.AI, text, lang);
+  if (!t) return null;
+  // Si le texte a changé entre-temps, cette traduction ne vaut plus rien.
+  const same = "FROM flames WHERE id = ?1 AND title = ?2 AND description = ?3";
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE flames SET lang = ?4 WHERE rowid IN (SELECT rowid ${same}) AND ?4 <> ''`).bind(id, text.title, text.description, t.source),
+    ...(t.source === lang ? [] : [c.env.DB.prepare(`INSERT OR REPLACE INTO translations SELECT ?1, ?4, ?5, ?6 ${same}`)
+      .bind(id, text.title, text.description, lang, t.title, t.description)]),
+  ]);
+  return t;
+}
+
+/** L'anglais est préparé d'avance, sans faire attendre l'organisateur. */
+function prepareEnglish(c: Ctx, id: string, text: { title: string; description: string }) {
+  const job = translateFlame(c, id, text, "en").catch(console.error);
+  try { c.executionCtx.waitUntil(job); } catch { /* hors Workers (tests) */ }
+}
+
+/** Traduit à la première demande dans une langue ; ensuite, tout le monde reçoit la version gardée. */
+app.post("/flames/:id/translate", async (c) => {
+  const id = c.req.param("id"), lang = langOf(c);
+  const f = await c.env.DB.prepare(`${select(lang)} WHERE f.id = ?2 AND ${VISIBLE}`).bind(c.get("user")?.id ?? "", id).first<Flame>();
+  if (!f) return fail(404, "Cette flamme s'est éteinte.");
+  if (f.lang === lang) return c.json({ source: lang, translation: null });
+  const known = await stored(c, id, lang);
+  if (known?.lang === lang) return c.json({ source: f.lang, translation: known });
+  if (c.env.TRANSLATE_LIMIT && !(await c.env.TRANSLATE_LIMIT.limit({ key: c.req.header("cf-connecting-ip") ?? "local" })).success)
+    fail(429, "Trop d'essais. Attends une minute.");
+  const t = await translateFlame(c, id, { title: f.title, description: f.description }, lang);
+  if (!t) return c.json({ source: f.lang, translation: null, failed: true });
+  return c.json({ source: t.source, translation: t.source === lang ? null : { lang, title: t.title, description: t.description } });
+});
+
 app.get("/flames/:id", async (c) => {
   const id = c.req.param("id");
-  const row = await c.env.DB.prepare(`${SELECT} WHERE f.id = ?2 AND ${VISIBLE}`).bind(c.get("user")?.id ?? "", id).first<Flame>();
+  const row = await c.env.DB.prepare(`${select(langOf(c))} WHERE f.id = ?2 AND ${VISIBLE}`).bind(c.get("user")?.id ?? "", id).first<Flame>();
   if (!row) return fail(404, "Cette flamme s'est éteinte.");
-  const detail: FlameDetail = { ...clean(row), private_info: null, participants: null, requests: null };
+  const detail: FlameDetail = { ...clean(row), private_info: null, participants: null, requests: null, translation: null };
+  if (row.translated) detail.translation = await stored(c, id, langOf(c));
   if (detail.is_host || detail.my_status === "accepted") {
     const [info, reqs] = await Promise.all([
       c.env.DB.prepare("SELECT private_info FROM flames WHERE id = ?").bind(id).first<string>("private_info"),
@@ -223,14 +293,32 @@ app.post("/flames", async (c) => {
   const f = await flameInput(c);
   const id = crypto.randomUUID();
   const now = Date.now();
+  const net = await network(c);
+  const [mine, near] = await Promise.all([traced(c, `flame:${user.id}`), net ? traced(c, `flame:${net}`) : 0]);
+  if (mine >= PER_DAY.flames || near >= PER_DAY.networkFlames) fail(429, "Trop de flammes allumées aujourd'hui. Réessaie demain.");
+  // Vérification et écriture en une seule requête : plusieurs envois simultanés ne passent pas la limite.
   const r = await c.env.DB.prepare(
     `INSERT INTO flames (id, host_id, title, category, description, private_info, lng, lat, starts_at, ends_at, places, created_at, country, tz)
      SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14
-     WHERE (SELECT COUNT(*) FROM flames WHERE host_id = ?2 AND ends_at > ?12) < ${MAX_ACTIVE}`,
+     WHERE (SELECT COUNT(*) FROM flames WHERE host_id = ?2 AND ends_at > ?12)
+         < (SELECT CASE WHEN created_at > ?12 - ${DAY} THEN 1 ELSE ${MAX_ACTIVE} END FROM users WHERE id = ?2)
+       AND NOT EXISTS (SELECT 1 FROM flames WHERE host_id = ?2 AND starts_at < ?10 AND ends_at > ?9)`,
   ).bind(id, user.id, f.title, f.category, f.description, f.private_info, f.lng, f.lat, f.starts_at, f.ends_at, f.places, now, f.country, f.tz).run();
-  if (!r.meta.changes) fail(409, `Tu as déjà ${MAX_ACTIVE} flammes allumées. Éteins-en une d'abord.`);
+  if (!r.meta.changes) {
+    const born = await c.env.DB.prepare("SELECT created_at FROM users WHERE id = ?").bind(user.id).first<number>("created_at");
+    if (born! > now - DAY) fail(409, "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.");
+    if (await busy(c, user.id, f, id)) fail(409, "Tu organises déjà une flamme à cette heure-là.");
+    fail(409, `Tu as déjà ${MAX_ACTIVE} flammes allumées. Éteins-en une d'abord.`);
+  }
+  await trace(c, [`flame:${user.id}`, ...(net ? [`flame:${net}`] : [])]);
+  prepareEnglish(c, id, f);
   return c.json({ id }, 201);
 });
+
+/** On ne peut pas organiser deux flammes en même temps. */
+const busy = async (c: Ctx, host: string, f: { starts_at: number; ends_at: number }, except: string) =>
+  !!(await c.env.DB.prepare("SELECT 1 AS x FROM flames WHERE host_id = ? AND id <> ? AND starts_at < ? AND ends_at > ?")
+    .bind(host, except, f.ends_at, f.starts_at).first());
 
 /** Personnes acceptées ou en attente de réponse. */
 async function guests(c: Ctx, id: string) {
@@ -243,6 +331,7 @@ async function removeFlame(c: Ctx, id: string, title: string) {
   const to = await guests(c, id);
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM requests WHERE flame_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM translations WHERE flame_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM flames WHERE id = ?").bind(id),
   ]);
   await notify(c, to, "news", id, `« ${title} » est annulé.`);
@@ -250,8 +339,8 @@ async function removeFlame(c: Ctx, id: string, title: string) {
 
 async function mustHost(c: Ctx) {
   const user = me(c);
-  const f = await c.env.DB.prepare("SELECT host_id, title, lng, lat, starts_at, ends_at FROM flames WHERE id = ?")
-    .bind(c.req.param("id")!).first<{ host_id: string; title: string; lng: number; lat: number; starts_at: number; ends_at: number }>();
+  const f = await c.env.DB.prepare("SELECT host_id, title, description, lng, lat, starts_at, ends_at FROM flames WHERE id = ?")
+    .bind(c.req.param("id")!).first<{ host_id: string; title: string; description: string; lng: number; lat: number; starts_at: number; ends_at: number }>();
   if (!f) return fail(404, "Cette flamme s'est éteinte.");
   if (f.host_id !== user.id) return fail(403, "Seul l'organisateur peut faire ça.");
   return f;
@@ -260,11 +349,20 @@ async function mustHost(c: Ctx) {
 app.put("/flames/:id", async (c) => {
   const before = await mustHost(c);
   const f = await flameInput(c);
+  const id = c.req.param("id");
+  if (await busy(c, before.host_id, f, id)) fail(409, "Tu organises déjà une flamme à cette heure-là.");
   const r = await c.env.DB.prepare(
     `UPDATE flames SET title=?2, category=?3, description=?4, private_info=?5, lng=?6, lat=?7, starts_at=?8, ends_at=?9, places=?10, country=?11, tz=?12
      WHERE id = ?1 AND (SELECT COUNT(*) FROM requests WHERE flame_id = ?1 AND status = 'accepted') <= ?10`,
   ).bind(c.req.param("id"), f.title, f.category, f.description, f.private_info, f.lng, f.lat, f.starts_at, f.ends_at, f.places, f.country, f.tz).run();
   if (!r.meta.changes) fail(409, "Tu as déjà accepté plus de monde que ça.");
+  if (before.title !== f.title || before.description !== f.description) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM translations WHERE flame_id = ?").bind(id),
+      c.env.DB.prepare("UPDATE flames SET lang = '' WHERE id = ?").bind(id),
+    ]);
+    prepareEnglish(c, id, f);
+  }
   if (before.starts_at !== f.starts_at || before.ends_at !== f.ends_at || before.lng !== f.lng || before.lat !== f.lat)
     await notify(c, await guests(c, c.req.param("id")), "news", c.req.param("id"), `« ${f.title} » : l'horaire ou le lieu a changé.`);
   return c.json({ id: c.req.param("id") });
@@ -282,7 +380,7 @@ app.post("/flames/:id/join", async (c) => {
   const user = me(c);
   const id = c.req.param("id");
   const message = text((await body(c)).message, "Message", LIMITS.message);
-  const f = await c.env.DB.prepare(`${SELECT} WHERE f.id = ?2 AND ${VISIBLE}`).bind(user.id, id).first<Flame>();
+  const f = await c.env.DB.prepare(`${select(langOf(c))} WHERE f.id = ?2 AND ${VISIBLE}`).bind(user.id, id).first<Flame>();
   if (!f || f.ends_at <= Date.now()) return fail(404, "Cette flamme s'est éteinte.");
   if (f.is_host) fail(409, "C'est ta flamme !");
   if (f.my_status) fail(409, "Tu as déjà fait une demande.");

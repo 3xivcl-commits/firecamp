@@ -13,6 +13,13 @@ export type Category = keyof typeof CATEGORIES;
 
 export const LIMITS = { title: 70, description: 1000, privateInfo: 500, message: 300, reason: 500, hours: 24, cities: 20 };
 
+/** Langues du site. */
+export const LANGS: Record<string, string> = {
+  fr: "Français", en: "English", es: "Español", pt: "Português", de: "Deutsch", it: "Italiano", nl: "Nederlands", pl: "Polski",
+  ro: "Română", cs: "Čeština", sv: "Svenska", el: "Ελληνικά", tr: "Türkçe", ru: "Русский", uk: "Українська", ar: "العربية",
+  hi: "हिन्दी", zh: "简体中文", ja: "日本語", ko: "한국어", vi: "Tiếng Việt", id: "Bahasa Indonesia",
+};
+
 export type Status = "pending" | "accepted" | "refused";
 export type User = { id: string; name: string; is_admin?: boolean };
 
@@ -32,6 +39,10 @@ export type Flame = {
   places: number;
   country: string;
   tz: string;
+  /** Langue d'origine, vide tant qu'on ne la connaît pas. */
+  lang: string;
+  /** Titre dans la langue du visiteur (ou à défaut en anglais), si on l'a déjà traduit. */
+  translated: string | null;
   host: string;
   taken: number;
   is_host: boolean;
@@ -40,6 +51,8 @@ export type Flame = {
   pending: number;
 };
 
+export type Translation = { lang: string; title: string; description: string };
+
 export type JoinRequest = { user_id: string; name: string; message: string; status: Status };
 
 export type FlameDetail = Flame & {
@@ -47,6 +60,7 @@ export type FlameDetail = Flame & {
   private_info: string | null;
   participants: string[] | null;
   requests: JoinRequest[] | null;
+  translation: Translation | null;
 };
 
 export type FlameInput = {

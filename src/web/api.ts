@@ -1,4 +1,4 @@
-import { fromServer, t } from "./i18n.ts";
+import { fromServer, lang, t } from "./i18n.ts";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -7,7 +7,7 @@ export class ApiError extends Error {
 export async function api<T = null>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, data?: unknown): Promise<T> {
   const r = await fetch("/api" + path, {
     method,
-    headers: method === "POST" || method === "PUT" ? { "content-type": "application/json" } : undefined,
+    headers: { "x-lang": lang, ...((method === "POST" || method === "PUT") && { "content-type": "application/json" }) },
     body: method === "POST" || method === "PUT" ? JSON.stringify(data ?? {}) : undefined,
   }).catch(() => { throw new ApiError(t("Pas de connexion. Vérifie ton réseau."), 0); });
   const json = await r.json().catch(() => null);

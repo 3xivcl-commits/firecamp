@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "Je plno. Pro přijetí této osoby přidej místa.",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "Tento prohlížeč nepodporuje oznámení.",
  "Cette personne n'existe pas.": "Tato osoba neexistuje.",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Toto hlášení už bylo odesláno, nebo jich dnes bylo příliš mnoho."
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Toto hlášení už bylo odesláno, nebo jich dnes bylo příliš mnoho.",
+ "Traduit automatiquement.": "Přeloženo automaticky.",
+ "Voir la traduction": "Zobrazit překlad",
+ "Voir l'original": "Zobrazit originál",
+ "Traduire avec Google": "Přeložit přes Google",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "Z této sítě dnes vzniklo příliš mnoho účtů. Zkus to zítra.",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "Dnes bylo zapáleno příliš mnoho plamenů. Zkus to zítra.",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "Nový účet může mít prvních 24 hodin zapálený jen jeden plamen.",
+ "Tu organises déjà une flamme à cette heure-là.": "V tuto dobu už jeden plamen pořádáš."
 }

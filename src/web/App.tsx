@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { CATEGORIES, type Category, type City, type Flame, type FlameDetail, type Notice, type Place, type User } from "../../shared/model.ts";
+import { CATEGORIES, LANGS, type Category, type City, type Flame, type FlameDetail, type Notice, type Place, type User } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
-import { LANGS, changeLang, lang, t } from "./i18n.ts";
+import { changeLang, lang, t } from "./i18n.ts";
 import { createMap, type Box, type WorldMap } from "./map.ts";
 import { Auth, Cities, Detail, FlameForm, FlameList, Mine, Moderation, RecoveryCode, type Draft } from "./panels.tsx";
 import { disablePush, startWorker } from "./push.ts";

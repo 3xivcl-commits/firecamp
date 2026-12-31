@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 // @ts-expect-error script sans types
 import { textes } from "../scripts/textes.mjs";
-import { ERRORS, LANGS, NEWS } from "../src/web/i18n.ts";
+import { LANGS } from "../shared/model.ts";
+import { ERRORS, NEWS } from "../src/web/i18n.ts";
 
 const all: string[] = textes();
 const slots = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join();

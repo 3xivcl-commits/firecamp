@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm run build && npm run db:local && wrangler dev",
+    "dev": "npm run build && npm run db:local && wrangler dev --local",
     "build": "vite build",
     "check": "tsc --noEmit",
     "test": "vitest run",

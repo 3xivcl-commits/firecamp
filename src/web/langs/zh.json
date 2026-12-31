@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "名额已满。增加名额后才能接受此人。",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "此浏览器不支持通知。",
  "Cette personne n'existe pas.": "此人不存在。",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "你已提交过此举报，或今天举报次数过多。"
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "你已提交过此举报，或今天举报次数过多。",
+ "Traduit automatiquement.": "自动翻译。",
+ "Voir la traduction": "查看译文",
+ "Voir l'original": "查看原文",
+ "Traduire avec Google": "用 Google 翻译",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "今天从此网络创建的账号过多，请明天再试。",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "今天点燃的火苗过多，请明天再试。",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "新账号在最初 24 小时内同时只能点燃一个火苗。",
+ "Tu organises déjà une flamme à cette heure-là.": "你在该时间已经组织了一个火苗。"
 }

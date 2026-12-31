@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "Мест нет. Добавь места, чтобы принять этого человека.",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "Этот браузер не поддерживает уведомления.",
  "Cette personne n'existe pas.": "Такого человека нет.",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Эта жалоба уже отправлена, или сегодня их было слишком много."
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Эта жалоба уже отправлена, или сегодня их было слишком много.",
+ "Traduit automatiquement.": "Переведено автоматически.",
+ "Voir la traduction": "Показать перевод",
+ "Voir l'original": "Показать оригинал",
+ "Traduire avec Google": "Перевести в Google",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "Сегодня из этой сети создано слишком много аккаунтов. Попробуй завтра.",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "Сегодня зажжено слишком много огоньков. Попробуй завтра.",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "В первые 24 часа у нового аккаунта может гореть только один огонёк.",
+ "Tu organises déjà une flamme à cette heure-là.": "В это время у тебя уже есть огонёк."
 }

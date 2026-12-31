@@ -8,7 +8,7 @@ let proxy: Awaited<ReturnType<typeof getPlatformProxy<any>>>;
 let env: any;
 
 beforeAll(async () => {
-  proxy = await getPlatformProxy<any>({ persist: false });
+  proxy = await getPlatformProxy<any>({ persist: false, remoteBindings: false });
   env = { DB: proxy.env.DB };
   const sql = readdirSync("migrations").sort().map((f) => readFileSync(`migrations/${f}`, "utf8")).join("\n").replace(/--.*$/gm, "");
   for (const s of sql.split(";")) if (s.trim()) await env.DB.prepare(s).run();
@@ -33,12 +33,16 @@ async function person() {
   const call = client();
   const { status, data } = await call("POST", "/signup", { name: `user_${++n}`, password: "motdepasse" });
   expect(status).toBe(200);
+  await env.DB.prepare("UPDATE users SET created_at = 0 WHERE id = ?").bind(data.id).run(); // compte ancien
   return { call, id: data.id as string, name: data.name as string, code: data.code as string };
 }
 const flame = (over = {}) => ({
   title: "Course aux Buttes", category: "sport", description: "8 km", private_info: "code 1234",
   lng: 2.3828, lat: 48.88, starts_at: Date.now() + 3_600_000, ends_at: Date.now() + 7_200_000, places: 1, ...over,
 });
+
+/** Créneaux de 2 h qui ne se chevauchent pas. */
+const slot = (i: number, over = {}) => flame({ starts_at: Date.now() + (1 + 3 * i) * 3_600_000, ends_at: Date.now() + (3 + 3 * i) * 3_600_000, ...over });
 
 test("pays, fuseau et limite selon le lieu", () => {
   const at = (lng: number, lat: number) => { const p = placeAt(lng, lat); return p && [p.country, p.tz, p.rule.max, p.rule.known]; };
@@ -105,8 +109,8 @@ test("création : connexion et champs vérifiés", async () => {
     { lng: -40, lat: 30 }, { places: 0 }, { places: 1.5 }, { places: "3" }, { title: " " }, { description: "" },
     { category: "toString" }, { starts_at: 1, ends_at: 2 }, { ends_at: Date.now() + 100_000_000 },
   ]) expect((await call("POST", "/flames", flame(bad))).status, JSON.stringify(bad)).toBe(400);
-  for (let i = 0; i < 5; i++) expect((await call("POST", "/flames", flame())).status).toBe(201);
-  expect((await call("POST", "/flames", flame())).status).toBe(409);
+  for (let i = 0; i < 3; i++) expect((await call("POST", "/flames", slot(i))).status).toBe(201);
+  expect((await call("POST", "/flames", slot(3))).data.error).toMatch("déjà 3 flammes");
 });
 
 test("rejoindre : demande, infos réservées, places limitées", async () => {
@@ -259,4 +263,62 @@ test("notifications : liste et envoi signé", async () => {
   await host.call("DELETE", `/flames/${id}`);
   const texts = (await a.call("GET", "/notifications")).data.map((x: any) => x.text).join("|");
   for (const w of ["tu participes", "a changé", "annulé"]) expect(texts).toContain(w);
+});
+
+test("anti-inondation : nouveau compte, horaires, nombre par jour", async () => {
+  const a = await person();
+  await env.DB.prepare("UPDATE users SET created_at = ? WHERE id = ?").bind(Date.now(), a.id).run();
+  const first = (await a.call("POST", "/flames", slot(0))).data.id;
+  expect((await a.call("POST", "/flames", slot(1))).data.error).toMatch("nouveau compte");
+  await env.DB.prepare("UPDATE users SET created_at = 0 WHERE id = ?").bind(a.id).run();
+  expect((await a.call("POST", "/flames", slot(0, { lng: 4.85, lat: 45.75 }))).data.error).toMatch("à cette heure-là");
+  const second = (await a.call("POST", "/flames", slot(1))).data.id;
+  expect((await a.call("PUT", `/flames/${second}`, slot(0))).status).toBe(409);
+  expect((await a.call("PUT", `/flames/${second}`, slot(1, { title: "Autre titre" }))).status).toBe(200);
+  // Éteindre et rallumer en boucle : 5 créations par jour, pas plus.
+  for (const id of [first, second]) await a.call("DELETE", `/flames/${id}`);
+  for (let i = 0; i < 3; i++) await a.call("DELETE", `/flames/${(await a.call("POST", "/flames", slot(0))).data.id}`);
+  expect((await a.call("POST", "/flames", slot(0))).status).toBe(429);
+  await env.DB.prepare("UPDATE traces SET at = at - 86400001").run();
+  expect((await a.call("POST", "/flames", slot(0))).status).toBe(201);
+});
+
+test("anti-inondation : envois simultanés et réseau", async () => {
+  const a = await person();
+  const many = await Promise.all([0, 1, 2, 3, 4].map((i) => a.call("POST", "/flames", slot(i))));
+  expect(many.filter((r) => r.status === 201).length).toBe(3);
+  const signup = (ip: string, name: string) => app.request("/api/signup", { method: "POST",
+    headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify({ name, password: "motdepasse" }) }, env);
+  // Même bloc IPv6 : même réseau.
+  for (let i = 0; i < 20; i++) expect((await signup(`2001:db8:1:2::${i + 1}`, `robot_${i}`)).status).toBe(200);
+  expect((await signup("2001:db8:1:2:3:4:5:6", "robot_x")).status).toBe(429);
+  expect((await signup("2001:db8:1:3::1", "robot_y")).status).toBe(200);
+  expect(JSON.stringify((await env.DB.prepare("SELECT * FROM traces").all()).results)).not.toContain("2001:db8");
+});
+
+test("traduction : gardée, refaite si le texte change, sans danger si le service tombe", async () => {
+  const [a, b] = [await person(), await person()];
+  let calls = 0, source = "fr";
+  const run = async (_: string, o: any) => { calls++; const x = JSON.parse(o.messages[1].content); const l = o.messages[0].content.match(/both into (\w+)/)[1];
+    return { choices: [{ message: { content: "```json\n" + JSON.stringify({ source, title: `${l} ${x.title}`, description: `${l} ${x.description}` }) + "\n```" } }] }; };
+  const as = (lang: string, method: string, path: string) => app.request("/api" + path, { method, headers: { "x-lang": lang, "content-type": "application/json" }, body: method === "POST" ? "{}" : undefined }, env);
+  env.AI = { run };
+  const { id } = (await a.call("POST", "/flames", slot(0))).data;
+  await vi.waitFor(async () => expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM translations WHERE flame_id = ?").bind(id).first()).n).toBe(1));
+  const get = async (lang: string) => (await as(lang, "GET", `/flames/${id}`)).json() as any;
+  expect((await get("de")).translation).toMatchObject({ lang: "en", title: "English Course aux Buttes" }); // en attendant l'allemand
+  expect((await get("fr")).translation).toBe(null);
+  expect(((await (await as("de", "POST", `/flames/${id}/translate`)).json()) as any).translation.description).toBe("German 8 km");
+  await as("de", "POST", `/flames/${id}/translate`);
+  expect(calls).toBe(2); // une seule fois par langue
+  expect((await get("de")).translated).toBe("German Course aux Buttes");
+  expect((await a.call("GET", `/flames/${id}`)).data.translation).toBe(null); // l'organisateur voit son texte
+  expect((await get("de")).private_info).toBe(null);
+  await a.call("PUT", `/flames/${id}`, slot(0, { title: "Nouveau titre" }));
+  await vi.waitFor(async () => expect((await get("de")).translated).toBe("English Nouveau titre"));
+  env.AI = { run: async () => { throw new Error("quota"); } };
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await (await as("es", "POST", `/flames/${id}/translate`)).json()).toMatchObject({ failed: true });
+  expect((await b.call("GET", `/flames/${id}`)).data.title).toBe("Nouveau titre");
+  vi.restoreAllMocks(); delete env.AI;
 });

@@ -192,5 +192,13 @@
  "C'est complet. Ajoute des places pour accepter cette personne.": "Det är fullt. Lägg till platser för att godkänna personen.",
  "Ce navigateur n'est pas pris en charge pour les notifications.": "Webbläsaren stöder inte notiser.",
  "Cette personne n'existe pas.": "Personen finns inte.",
- "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Du har redan skickat den här anmälan, eller för många anmälningar idag."
+ "Tu as déjà envoyé ce signalement, ou trop de signalements aujourd'hui.": "Du har redan skickat den här anmälan, eller för många anmälningar idag.",
+ "Traduit automatiquement.": "Automatiskt översatt.",
+ "Voir la traduction": "Visa översättningen",
+ "Voir l'original": "Visa originalet",
+ "Traduire avec Google": "Översätt med Google",
+ "Trop de comptes créés depuis ce réseau aujourd'hui. Réessaie demain.": "För många konton har skapats från det här nätverket idag. Försök igen imorgon.",
+ "Trop de flammes allumées aujourd'hui. Réessaie demain.": "För många lågor har tänts idag. Försök igen imorgon.",
+ "Un nouveau compte peut allumer une seule flamme à la fois pendant ses premières 24 heures.": "Ett nytt konto kan bara ha en låga tänd åt gången under de första 24 timmarna.",
+ "Tu organises déjà une flamme à cette heure-là.": "Du ordnar redan en låga vid den tiden."
 }
