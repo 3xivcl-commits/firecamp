@@ -12,6 +12,10 @@ button:disabled { opacity: .5; cursor: default; }
 h2, h3, h4, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
 
+/* Arabe : la page se lit de droite à gauche, la carte garde ses repères. */
+.map { direction: ltr; }
+.text, .row strong, .band h2, .label { unicode-bidi: plaintext; }
+:lang(ar) *, :lang(hi) * { letter-spacing: 0 !important; }
 .map { position: fixed !important; inset: 0; }
 .placing .maplibregl-canvas-container { cursor: crosshair; }
 /* Pendant la pose, on peut viser un endroit où brûle déjà une flamme. */
@@ -29,10 +33,14 @@ header { position: fixed; z-index: 3; top: max(12px, env(safe-area-inset-top)); 
 header > * { pointer-events: auto; }
 .brand { display: flex; align-items: center; gap: 7px; padding: 0 16px 2px 12px; border-radius: 22px; background: var(--paper); font-size: 23px; font-weight: 800; letter-spacing: -.02em; }
 .brand img { height: 27px; }
+.right { display: flex; gap: 8px; align-items: center; }
+.lang { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--paper); font-size: 15px; font-weight: 700; }
+.lang select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.lang:focus-within { outline: 3px solid #1b8093; outline-offset: 2px; }
 .login { background: var(--paper); border-radius: 22px; }
 .me { position: relative; width: 46px; height: 46px; padding: 0; border-radius: 50%; background: var(--ink); color: #fff; font-size: 20px; font-weight: 700; }
-.with-panel ~ header .me, .with-panel ~ header .login { visibility: hidden; }
-.badge { position: absolute; top: -4px; right: -6px; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--fire); color: #fff; font-size: 14px; }
+.with-panel ~ header .right { visibility: hidden; }
+.badge { position: absolute; top: -4px; inset-inline-end: -6px; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--fire); color: #fff; font-size: 14px; }
 .filters { display: flex; gap: 8px; margin-top: 12px; }
 .filters select { flex: 1; min-height: 44px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--tile); font-weight: 600; }
 
@@ -73,21 +81,21 @@ header > * { pointer-events: auto; }
 .hint button { color: var(--fire); }
 
 aside { position: fixed; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 400px; overflow-y: auto; overscroll-behavior: contain; padding: 28px 28px 32px; background: var(--paper); border-radius: 20px; }
-aside h2 { padding-right: 44px; margin-bottom: 8px; font-size: 32px; line-height: 1.08; font-weight: 800; letter-spacing: -.02em; overflow-wrap: anywhere; }
+aside h2 { padding-inline-end: 44px; margin-bottom: 8px; font-size: 32px; line-height: 1.08; font-weight: 800; letter-spacing: -.02em; overflow-wrap: anywhere; }
 aside h3 { margin: 24px 0 4px; font-size: 17px; }
 aside h4 { margin: 24px 0 8px; font-size: 22px; line-height: 1.2; }
 aside h4 + section h3 { margin-top: 8px; }
 aside small { color: var(--soft); font-size: 15px; font-weight: 400; }
-.close { position: sticky; z-index: 1; top: -8px; float: right; width: 44px; height: 44px; margin: -8px -12px 0 0; padding: 0; background: var(--paper); border-radius: 50%; }
+.close { position: sticky; z-index: 1; top: -8px; float: inline-end; width: 44px; height: 44px; margin: -8px 0 0; margin-inline-end: -12px; padding: 0; background: var(--paper); border-radius: 50%; }
 .close svg { display: block; width: 20px; margin: auto; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.row { display: flex; gap: 14px; width: 100%; padding: 12px 0; text-align: left; border-radius: 0; border-top: 1px solid var(--line); }
+.row { display: flex; gap: 14px; width: 100%; padding: 12px 0; text-align: start; border-radius: 0; border-top: 1px solid var(--line); }
 .row.tint { margin-top: 8px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--tint); }
 .row.tint time, .row.tint small, .band .by, .band small { color: var(--ink); }
 .band { margin: -28px -28px 0; padding: 28px 28px 20px; background: var(--tint); }
 .tint.band ~ .close { background: none; }
-.row time { flex: none; width: 48px; color: var(--fire); font-weight: 700; }
+.row time { flex: none; min-width: 48px; color: var(--fire); font-weight: 700; }
 .row strong, .row small { display: block; }
 .row strong { overflow-wrap: anywhere; }
 .row:hover strong { text-decoration: underline; }
@@ -106,6 +114,8 @@ aside small { color: var(--soft); font-size: 15px; font-weight: 400; }
 .gauge { height: 12px; margin: 20px 0 6px; border-radius: 6px; background: var(--line); overflow: hidden; }
 .gauge i { display: block; height: 100%; background: linear-gradient(90deg, #ff4b1f, #ffb02e); }
 .count { display: flex; justify-content: space-between; margin-bottom: 20px; }
+.count strong, .count span { display: inline-block; }
+.count ::first-letter { text-transform: uppercase; }
 .count span { color: var(--soft); }
 .private { margin-top: 20px; padding: 14px 16px; border-radius: 14px; background: var(--tile); }
 .private h3 { margin: 0 0 4px; }

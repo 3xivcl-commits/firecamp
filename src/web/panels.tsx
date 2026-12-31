@@ -6,12 +6,11 @@ import {
 } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
 import { enablePush, disablePush, pushState, type PushState } from "./push.ts";
+import { fromServer, lang, t, tx } from "./i18n.ts";
 import { countryName, fullName, loadSearch, type Hit } from "./search.ts";
 import { dayLabel, elsewhere, fromInput, hour, toInput, when } from "./time.ts";
 
-const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
-const left = (f: Flame) =>
-  f.taken >= f.places ? "Complet" : plural(f.places - f.taken, "place libre", "places libres");
+const left = (f: Flame) => (f.taken >= f.places ? t("complet") : t("places libres : {n}", { n: f.places - f.taken }));
 
 /** Lance une action en bloquant les doubles clics et en gardant le message d'erreur. */
 function useAction(expired?: (e: unknown) => void) {
@@ -33,7 +32,7 @@ function Row({ f, open, note }: { f: Flame; open(id: string): void; note?: strin
     <li>
       <button class={`row tint ${f.category}`} onClick={() => open(f.id)}>
         <time>{hour(f.starts_at, f.tz)}</time>
-        <span><strong>{f.title}</strong><small>{CATEGORIES[f.category]}, {note ?? left(f).toLowerCase()}</small></span>
+        <span><strong>{f.title}</strong><small>{t(CATEGORIES[f.category])}, {note ?? left(f)}</small></span>
       </button>
     </li>
   );
@@ -64,28 +63,28 @@ export function Mine(p: { user: User; mine: Flame[] | null; notices: Notice[]; o
   const joined = mine?.filter((f) => !f.is_host) ?? [];
   return (
     <>
-      <h2>Mes flammes</h2>
-      {p.user.is_admin && <button class="link" onClick={p.moderate}>Voir les signalements</button>}
+      <h2>{t("Mes flammes")}</h2>
+      {p.user.is_admin && <button class="link" onClick={p.moderate}>{t("Voir les signalements")}</button>}
       {p.notices.length > 0 && <>
-        <h4>Nouveautés</h4>
+        <h4>{t("Nouveautés")}</h4>
         <ul class="news">{p.notices.slice(0, 8).map((n) => (
           <li key={n.id}><button class="row" onClick={() => p.open(n.flame_id)}>
-            <span>{n.seen ? n.text : <strong>{n.text}</strong>}<small>{dayLabel(n.created_at)}, {hour(n.created_at)}</small></span>
+            <span>{n.seen ? fromServer(n.text) : <strong>{fromServer(n.text)}</strong>}<small>{dayLabel(n.created_at)}, {hour(n.created_at)}</small></span>
           </button></li>
         ))}</ul>
       </>}
       <PushSwitch />
       {mine && <>
-        <h4>J'organise</h4>
+        <h4>{t("J'organise")}</h4>
         {hosted.length ? <Days flames={hosted} open={p.open}
-          note={(f) => f.pending ? plural(f.pending, "demande à traiter", "demandes à traiter") : `${f.taken} sur ${f.places} places prises`} />
-          : <p>Tu n'as pas encore posé de flamme.</p>}
-        <h4>Je participe</h4>
-        {joined.length ? <Days flames={joined} open={p.open} note={(f) => STATUS[f.my_status!]} />
-          : <p>Choisis une flamme sur la carte et demande à la rejoindre.</p>}
+          note={(f) => f.pending ? t("demandes à traiter : {n}", { n: f.pending }) : t("places prises : {n} sur {total}", { n: f.taken, total: f.places })} />
+          : <p>{t("Tu n'as pas encore posé de flamme.")}</p>}
+        <h4>{t("Je participe")}</h4>
+        {joined.length ? <Days flames={joined} open={p.open} note={(f) => t(STATUS[f.my_status!])} />
+          : <p>{t("Choisis une flamme sur la carte et demande à la rejoindre.")}</p>}
       </>}
       <Blocked />
-      <p class="account">Connecté avec le pseudo <strong>{p.user.name}</strong>. <button class="link" onClick={p.logout}>Se déconnecter</button></p>
+      <p class="account">{tx("Connecté avec le pseudo {name}.", { name: <strong>{p.user.name}</strong> })} <button class="link" onClick={p.logout}>{t("Se déconnecter")}</button></p>
     </>
   );
 }
@@ -98,13 +97,13 @@ function PushSwitch() {
   if (!state || state === "none") return null;
   return (
     <div class="private">
-      <h3>Notifications</h3>
-      {state === "install" && <p>Sur iPhone, ouvre le menu Partager puis « Sur l'écran d'accueil ». Lance Firecamp depuis cette icône pour activer les notifications.</p>}
-      {state === "denied" && <p>Elles sont bloquées pour ce site. Tu peux les autoriser dans les réglages de ton navigateur.</p>}
-      {state === "on" && <p>Activées sur cet appareil. <button class="link" disabled={busy} onClick={() => run(async () => { await disablePush(); await look(); })}>Désactiver</button></p>}
+      <h3>{t("Notifications")}</h3>
+      {state === "install" && <p>{t("Sur iPhone, ouvre le menu Partager puis « Sur l'écran d'accueil ». Lance Firecamp depuis cette icône pour activer les notifications.")}</p>}
+      {state === "denied" && <p>{t("Elles sont bloquées pour ce site. Tu peux les autoriser dans les réglages de ton navigateur.")}</p>}
+      {state === "on" && <p>{t("Activées sur cet appareil.")} <button class="link" disabled={busy} onClick={() => run(async () => { await disablePush(); await look(); })}>{t("Désactiver")}</button></p>}
       {state === "off" && <>
-        <p>Sois prévenu dès qu'on te répond ou qu'on veut te rejoindre.</p>
-        <div class="actions"><button class="yes" disabled={busy} onClick={() => run(async () => { await enablePush(); await look(); })}>Activer</button></div>
+        <p>{t("Sois prévenu dès qu'on te répond ou qu'on veut te rejoindre.")}</p>
+        <div class="actions"><button class="yes" disabled={busy} onClick={() => run(async () => { await enablePush(); await look(); })}>{t("Activer")}</button></div>
       </>}
       {error}
     </div>
@@ -117,8 +116,8 @@ function Blocked() {
   const load = async () => setNames(await api<string[]>("GET", "/blocks"));
   useEffect(() => { load().catch(() => {}); }, []);
   if (!names.length) return null;
-  return <><h4>Personnes bloquées</h4>{error}<ul>{names.map((n) => (
-    <li key={n}>{n} <button class="link" disabled={busy} onClick={() => run(async () => { await api("DELETE", `/blocks/${encodeURIComponent(n)}`); await load(); })}>Débloquer</button></li>
+  return <><h4>{t("Personnes bloquées")}</h4>{error}<ul>{names.map((n) => (
+    <li key={n}>{n} <button class="link" disabled={busy} onClick={() => run(async () => { await api("DELETE", `/blocks/${encodeURIComponent(n)}`); await load(); })}>{t("Débloquer")}</button></li>
   ))}</ul></>;
 }
 
@@ -165,26 +164,26 @@ function Safety(p: { name: string; flameId?: string; user: User | null; login():
     <form onSubmit={(e) => {
       e.preventDefault();
       const reason = new FormData(e.currentTarget).get("reason");
-      run(async () => { await api("POST", "/reports", { name: p.name, flame_id: p.flameId, reason }); setMode(""); p.toast("Merci, le signalement est envoyé."); });
+      run(async () => { await api("POST", "/reports", { name: p.name, flame_id: p.flameId, reason }); setMode(""); p.toast(t("Merci, le signalement est envoyé.")); });
     }}>
-      <Field label={p.flameId ? "Quel est le problème avec cette flamme ?" : `Quel est le problème avec ${p.name} ?`} id={id} hint="En cas de danger immédiat, appelle le 17 ou le 112.">
+      <Field label={p.flameId ? t("Quel est le problème avec cette flamme ?") : t("Quel est le problème avec {name} ?", { name: p.name })} id={id} hint={t("En cas de danger immédiat, appelle les secours de ton pays (112 en Europe).")}>
         <textarea id={id} name="reason" required minLength={3} maxLength={LIMITS.reason} rows={3} />
       </Field>
       {error}
-      <div class="actions"><button class="danger" disabled={busy}>Signaler</button><button type="button" onClick={() => setMode("")}>Annuler</button></div>
+      <div class="actions"><button class="danger" disabled={busy}>{t("Signaler")}</button><button type="button" onClick={() => setMode("")}>{t("Annuler")}</button></div>
     </form>
   );
   if (mode === "block") return (
     <div class="confirm">
-      <p>Bloquer {p.name} ? Vous ne verrez plus vos flammes respectives et vos demandes seront effacées. Cette personne ne sera pas prévenue.</p>
+      <p>{t("Bloquer {name} ? Vous ne verrez plus vos flammes respectives et vos demandes seront effacées. Cette personne ne sera pas prévenue.", { name: p.name })}</p>
       {error}
       <div class="actions">
-        <button class="danger" disabled={busy} onClick={() => run(async () => { await api("POST", "/blocks", { name: p.name }); setMode(""); p.toast(`${p.name} est bloqué.`); p.blocked(); })}>Bloquer</button>
-        <button onClick={() => setMode("")}>Annuler</button>
+        <button class="danger" disabled={busy} onClick={() => run(async () => { await api("POST", "/blocks", { name: p.name }); setMode(""); p.toast(t("{name} est bloqué.", { name: p.name })); p.blocked(); })}>{t("Bloquer")}</button>
+        <button onClick={() => setMode("")}>{t("Annuler")}</button>
       </div>
     </div>
   );
-  return <p class="safety"><button class="link" onClick={() => ask("report")}>Signaler</button><button class="link" onClick={() => ask("block")}>Bloquer {p.name}</button></p>;
+  return <p class="safety"><button class="link" onClick={() => ask("report")}>{t("Signaler")}</button><button class="link" onClick={() => ask("block")}>{t("Bloquer {name}", { name: p.name })}</button></p>;
 }
 
 /* ---------- Connexion ---------- */
@@ -206,23 +205,23 @@ export function Auth({ done }: { done(u: User, code?: string): void }) {
       const d = Object.fromEntries(new FormData(e.currentTarget));
       run(async () => { const { code, ...u } = await api<User & { code?: string }>("POST", `/${mode}`, d); done(u, code); });
     }}>
-      <h2>{AUTH[mode].title}</h2>
-      <p>{AUTH[mode].intro}</p>
-      <Field label="Pseudo" id="name" hint={mode === "signup" ? "Visible par tout le monde." : undefined}>
+      <h2>{t(AUTH[mode].title)}</h2>
+      <p>{t(AUTH[mode].intro)}</p>
+      <Field label={t("Pseudo")} id="name" hint={mode === "signup" ? t("Visible par tout le monde.") : undefined}>
         <input id="name" name="name" required minLength={3} maxLength={20} autocomplete="username" autocapitalize="none" />
       </Field>
-      {mode === "recover" && <Field label="Code de secours" id="code">
+      {mode === "recover" && <Field label={t("Code de secours")} id="code">
         <input id="code" name="code" required maxLength={60} autocomplete="off" autocapitalize="characters" spellcheck={false} />
       </Field>}
-      <Field label={mode === "recover" ? "Nouveau mot de passe" : "Mot de passe"} id="password" hint={fresh ? "8 caractères minimum." : undefined}>
+      <Field label={mode === "recover" ? t("Nouveau mot de passe") : t("Mot de passe")} id="password" hint={fresh ? t("8 caractères minimum.") : undefined}>
         <input id="password" name="password" type="password" required minLength={fresh ? 8 : 1} maxLength={200}
           autocomplete={fresh ? "new-password" : "current-password"} />
       </Field>
       {error}
-      <button class="primary" disabled={busy}>{AUTH[mode].button}</button>
-      {mode !== "login" && <button type="button" class="link" onClick={() => go("login")}>J'ai déjà un compte</button>}
-      {mode === "login" && <button type="button" class="link" onClick={() => go("recover")}>Mot de passe oublié</button>}
-      {mode !== "signup" && <button type="button" class="link" onClick={() => go("signup")}>Je n'ai pas de compte</button>}
+      <button class="primary" disabled={busy}>{t(AUTH[mode].button)}</button>
+      {mode !== "login" && <button type="button" class="link" onClick={() => go("login")}>{t("J'ai déjà un compte")}</button>}
+      {mode === "login" && <button type="button" class="link" onClick={() => go("recover")}>{t("Mot de passe oublié")}</button>}
+      {mode !== "signup" && <button type="button" class="link" onClick={() => go("signup")}>{t("Je n'ai pas de compte")}</button>}
     </form>
   );
 }
@@ -230,11 +229,11 @@ export function Auth({ done }: { done(u: User, code?: string): void }) {
 export function RecoveryCode({ code, next }: { code: string; next(): void }) {
   const [copied, setCopied] = useState(false);
   return <>
-    <h2>Garde ce code</h2>
-    <p>C'est le seul moyen de retrouver ton compte si tu oublies ton mot de passe. Il ne sera plus affiché.</p>
+    <h2>{t("Garde ce code")}</h2>
+    <p>{t("C'est le seul moyen de retrouver ton compte si tu oublies ton mot de passe. Il ne sera plus affiché.")}</p>
     <p class="code">{code}</p>
-    <div class="actions"><button onClick={() => navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? "Copié" : "Copier le code"}</button></div>
-    <button class="primary" onClick={next}>Je l'ai noté</button>
+    <div class="actions"><button onClick={() => navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? t("Copié") : t("Copier le code")}</button></div>
+    <button class="primary" onClick={next}>{t("Je l'ai noté")}</button>
   </>;
 }
 
@@ -267,8 +266,8 @@ export function Detail(p: DetailProps) {
     return () => { live = false; };
   }, [p.version]);
 
-  if (missing) return <><h2>Plus de feu ici</h2><p>{missing}</p></>;
-  if (!f) return <p>Chargement…</p>;
+  if (missing) return <><h2>{t("Plus de feu ici")}</h2><p>{missing}</p></>;
+  if (!f) return <p>{t("Chargement…")}</p>;
 
   const act = (method: "POST" | "PUT" | "DELETE", path: string, data?: unknown) =>
     run(async () => { await api(method, url + path, data); await p.changed(); setAsking(false); setConfirm(false); });
@@ -278,38 +277,39 @@ export function Detail(p: DetailProps) {
     const link = `${location.origin}/#flamme=${f.id}`;
     try {
       if (navigator.share) await navigator.share({ title: f.title, url: link });
-      else { await navigator.clipboard.writeText(link); p.toast("Lien copié."); }
-    } catch (e) { if ((e as Error).name !== "AbortError") p.toast("Impossible de copier le lien."); }
+      else { await navigator.clipboard.writeText(link); p.toast(t("Lien copié.")); }
+    } catch (e) { if ((e as Error).name !== "AbortError") p.toast(t("Impossible de copier le lien.")); }
   };
 
   return (
     <>
       <div class={`band tint ${f.category}`}>
       <h2>{f.title}</h2>
-      <p class="when">{when(f)}{elsewhere(f.starts_at, f.tz) && <small> heure sur place, {hour(f.starts_at)} chez toi</small>}</p>
-      <p class="by">{CATEGORIES[f.category]}, proposé par {f.is_host ? "toi" : <strong>{f.host}</strong>}, {countryName(f.country)}</p>
+      <p class="when">{when(f)}{elsewhere(f.starts_at, f.tz) && <small> {t("heure sur place, {time} chez toi", { time: hour(f.starts_at) })}</small>}</p>
+      <p class="by">{f.is_host ? t("{category}, proposé par toi, {country}", { category: t(CATEGORIES[f.category]), country: countryName(f.country) })
+        : tx("{category}, proposé par {name}, {country}", { category: t(CATEGORIES[f.category]), name: <strong>{f.host}</strong>, country: countryName(f.country) })}</p>
       </div>
-      <div class="gauge" role="img" aria-label={`${f.taken} sur ${f.places} places prises`}>
+      <div class="gauge" role="img" aria-label={t("places prises : {n} sur {total}", { n: f.taken, total: f.places })}>
         <i style={{ width: `${(f.taken / f.places) * 100}%` }} />
       </div>
-      <p class="count"><strong>{left(f)}</strong> <span>Places prises : {f.taken} sur {f.places}</span></p>
+      <p class="count"><strong>{left(f)}</strong> <span>{t("places prises : {n} sur {total}", { n: f.taken, total: f.places })}</span></p>
       <p class="text">{f.description}</p>
 
-      {f.private_info && <div class="private"><h3>Réservé aux participants</h3><p class="text">{f.private_info}</p></div>}
-      {!f.is_host && f.participants && <><h3>Qui vient</h3><p>{f.participants.join(", ")}</p></>}
+      {f.private_info && <div class="private"><h3>{t("Réservé aux participants")}</h3><p class="text">{f.private_info}</p></div>}
+      {!f.is_host && f.participants && <><h3>{t("Qui vient")}</h3><p>{f.participants.join(", ")}</p></>}
 
       {f.requests && (
         <section>
-          <h3>Demandes</h3>
-          {f.requests.length === 0 && <p>Personne pour l'instant. Partage ta flamme pour attirer du monde.</p>}
+          <h3>{t("Demandes")}</h3>
+          {f.requests.length === 0 && <p>{t("Personne pour l'instant. Partage ta flamme pour attirer du monde.")}</p>}
           <ul class="requests">
             {f.requests.map((r) => (
               <li key={r.user_id}>
-                <p><strong>{r.name}</strong> <small>{{ pending: "attend ta réponse", accepted: "participe", refused: "refusé" }[r.status]}</small></p>
+                <p><strong>{r.name}</strong> <small>{{ pending: t("attend ta réponse"), accepted: t("participe"), refused: t("refusé") }[r.status]}</small></p>
                 {r.message && <p class="text">{r.message}</p>}
                 {!over && <div class="actions">
-                  {r.status !== "accepted" && <button class="yes" disabled={busy || full} onClick={() => act("PUT", `/requests/${r.user_id}`, { status: "accepted" })}>Accepter</button>}
-                  {r.status !== "refused" && <button disabled={busy} onClick={() => act("PUT", `/requests/${r.user_id}`, { status: "refused" })}>{r.status === "accepted" ? "Retirer" : "Refuser"}</button>}
+                  {r.status !== "accepted" && <button class="yes" disabled={busy || full} onClick={() => act("PUT", `/requests/${r.user_id}`, { status: "accepted" })}>{t("Accepter")}</button>}
+                  {r.status !== "refused" && <button disabled={busy} onClick={() => act("PUT", `/requests/${r.user_id}`, { status: "refused" })}>{r.status === "accepted" ? t("Retirer") : t("Refuser")}</button>}
                 </div>}
                 <Safety name={r.name} user={p.user} login={p.login} expired={p.expired} toast={p.toast} blocked={p.changed} />
               </li>
@@ -320,32 +320,32 @@ export function Detail(p: DetailProps) {
 
       {error}
 
-      {over ? <p class="status">Cette flamme s'est éteinte.</p>
+      {over ? <p class="status">{t("Cette flamme s'est éteinte.")}</p>
         : f.is_host ? (confirm ? (
           <div class="confirm">
-            <p>Éteindre cette flamme ? Elle disparaît de la carte, avec toutes ses demandes.</p>
+            <p>{t("Éteindre cette flamme ? Elle disparaît de la carte, avec toutes ses demandes.")}</p>
             <div class="actions">
-              <button class="danger" disabled={busy} onClick={() => run(async () => { await api("DELETE", url); p.gone(); })}>Éteindre</button>
-              <button onClick={() => setConfirm(false)}>Garder</button>
+              <button class="danger" disabled={busy} onClick={() => run(async () => { await api("DELETE", url); p.gone(); })}>{t("Éteindre")}</button>
+              <button onClick={() => setConfirm(false)}>{t("Garder")}</button>
             </div>
           </div>
-        ) : <div class="actions"><button onClick={() => p.edit(f)}>Modifier</button><button onClick={() => setConfirm(true)}>Éteindre</button></div>)
-        : f.my_status === "refused" ? <p class="status">Ta demande n'a pas été retenue cette fois.</p>
+        ) : <div class="actions"><button onClick={() => p.edit(f)}>{t("Modifier")}</button><button onClick={() => setConfirm(true)}>{t("Éteindre")}</button></div>)
+        : f.my_status === "refused" ? <p class="status">{t("Ta demande n'a pas été retenue cette fois.")}</p>
         : f.my_status ? <>
-            <p class="status">{f.my_status === "accepted" ? "Tu y vas !" : `Demande envoyée. ${f.host} doit encore l'accepter.`}</p>
-            <button class="link" disabled={busy} onClick={() => act("DELETE", "/join")}>{f.my_status === "accepted" ? "Je ne peux plus venir" : "Annuler ma demande"}</button>
+            <p class="status">{f.my_status === "accepted" ? t("Tu y vas !") : t("Demande envoyée. {name} doit encore l'accepter.", { name: f.host })}</p>
+            <button class="link" disabled={busy} onClick={() => act("DELETE", "/join")}>{f.my_status === "accepted" ? t("Je ne peux plus venir") : t("Annuler ma demande")}</button>
           </>
-        : full ? <p class="status">Toutes les places sont prises.</p>
+        : full ? <p class="status">{t("Toutes les places sont prises.")}</p>
         : asking ? (
           <form onSubmit={(e) => { e.preventDefault(); act("POST", "/join", { message: new FormData(e.currentTarget).get("message") }); }}>
-            <Field label={`Un mot pour ${f.host} (facultatif)`} id="message">
+            <Field label={t("Un mot pour {name} (facultatif)", { name: f.host })} id="message">
               <textarea id="message" name="message" rows={3} maxLength={LIMITS.message} />
             </Field>
-            <button class="primary" disabled={busy}>Envoyer ma demande</button>
+            <button class="primary" disabled={busy}>{t("Envoyer ma demande")}</button>
           </form>
-        ) : <button class="primary" onClick={() => (p.user ? setAsking(true) : p.login())}>Demander à rejoindre</button>}
+        ) : <button class="primary" onClick={() => (p.user ? setAsking(true) : p.login())}>{t("Demander à rejoindre")}</button>}
 
-      {!over && <button class="link" onClick={share}>Partager cette flamme</button>}
+      {!over && <button class="link" onClick={share}>{t("Partager cette flamme")}</button>}
       {!f.is_host && <Safety name={f.host} flameId={f.id} user={p.user} login={p.login} expired={p.expired} toast={p.toast}
         blocked={() => { p.close(); p.changed(); }} />}
     </>
@@ -382,46 +382,46 @@ export function FlameForm(p: { draft: Draft; cancel(): void; saved(id: string): 
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); submit(e.currentTarget); }}>
-      <h2>{d.id ? "Modifier ta flamme" : "Ta nouvelle flamme"}</h2>
-      <p>Fais glisser la flamme sur la carte pour ajuster le lieu.</p>
-      <Field label="Titre" id="title">
-        <input id="title" name="title" required minLength={3} maxLength={LIMITS.title} defaultValue={d.title} placeholder="Footing au canal" />
+      <h2>{d.id ? t("Modifier ta flamme") : t("Ta nouvelle flamme")}</h2>
+      <p>{t("Fais glisser la flamme sur la carte pour ajuster le lieu.")}</p>
+      <Field label={t("Titre")} id="title">
+        <input id="title" name="title" required minLength={3} maxLength={LIMITS.title} defaultValue={d.title} placeholder={t("Footing au canal")} />
       </Field>
-      <Field label="Catégorie" id="category">
+      <Field label={t("Catégorie")} id="category">
         <select id="category" name="category" defaultValue={d.category ?? "sport"}>
-          {Object.entries(CATEGORIES).map(([k, v]) => <option value={k} selected={k === (d.category ?? "sport")}>{v}</option>)}
+          {Object.entries(CATEGORIES).map(([k, v]) => <option value={k} selected={k === (d.category ?? "sport")}>{t(v)}</option>)}
         </select>
       </Field>
-      <Field label="Description" id="description">
+      <Field label={t("Description")} id="description">
         <textarea id="description" name="description" required rows={4} maxLength={LIMITS.description} defaultValue={d.description}
-          placeholder="Ce qu'on fait, le niveau, ce qu'il faut apporter" />
+          placeholder={t("Ce qu'on fait, le niveau, ce qu'il faut apporter")} />
       </Field>
-      <Field label="Début" id="start" hint={`Heure du lieu, ${countryName(d.place.country)}.`}>
+      <Field label={t("Début")} id="start" hint={t("Heure du lieu, {country}.", { country: countryName(d.place.country) })}>
         <input id="start" name="start" type="datetime-local" required min={d.id ? undefined : min} defaultValue={start} />
       </Field>
       <div class="pair">
-        <Field label="Durée" id="duration">
+        <Field label={t("Durée")} id="duration">
           <select id="duration" name="duration">
             {[...new Set([...DURATIONS, duration])].sort((a, b) => a - b).map((h) => (
-              <option value={h} selected={h === duration}>{Math.floor(h)} h{h % 1 ? ` ${Math.round((h % 1) * 60)}` : ""}</option>
+              <option value={h} selected={h === duration}>{lang === "fr" ? `${Math.floor(h)} h${h % 1 ? ` ${(h % 1) * 60}` : ""}` : t("{h} h", { h: h.toLocaleString(lang, { maximumFractionDigits: 2 }) })}</option>
             ))}
           </select>
         </Field>
-        <Field label="Places, sans toi" id="places">
+        <Field label={t("Places, sans toi")} id="places">
           <input id="places" name="places" type="number" inputMode="numeric" required min={Math.max(1, d.taken ?? 1)} max={most} defaultValue={String(d.places ?? Math.min(6, most))} />
         </Field>
       </div>
       <div class="private">
-        <p><strong>{rule.max} personnes maximum ici, toi compris.</strong> {rule.text}</p>
-        <p><small>Information indicative, relevée en décembre 2026 : vérifie toujours les règles du lieu. {rule.source && <a href={rule.source} target="_blank" rel="noopener">Source</a>}</small></p>
+        <p><strong>{t("Maximum ici : {n}, toi compris.", { n: rule.max })}</strong> {lang === "fr" ? rule.text : rule.source ? <span lang="en" dir="ltr">{rule.en}</span> : fromServer(rule.text)}</p>
+        <p><small>{t("Information indicative, relevée en décembre 2026 : vérifie toujours les règles du lieu.")} {rule.source && <a href={rule.source} target="_blank" rel="noopener">{t("Source")}</a>}</small></p>
       </div>
-      <Field label="Infos réservées aux participants (facultatif)" id="private_info" hint="Visible seulement par les personnes que tu acceptes.">
+      <Field label={t("Infos réservées aux participants (facultatif)")} id="private_info" hint={t("Visible seulement par les personnes que tu acceptes.")}>
         <textarea id="private_info" name="private_info" rows={2} maxLength={LIMITS.privateInfo} defaultValue={d.private_info ?? ""}
-          placeholder="Point de rendez-vous précis, lien du groupe" />
+          placeholder={t("Point de rendez-vous précis, lien du groupe")} />
       </Field>
       {error}
-      <button class="primary" disabled={busy}>{d.id ? "Enregistrer" : "Allumer la flamme"}</button>
-      <button type="button" class="link" onClick={p.cancel}>Annuler</button>
+      <button class="primary" disabled={busy}>{d.id ? t("Enregistrer") : t("Allumer la flamme")}</button>
+      <button type="button" class="link" onClick={p.cancel}>{t("Annuler")}</button>
     </form>
   );
 }
@@ -437,7 +437,7 @@ export function Cities(p: CitiesProps) {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState<((q: string) => Hit[]) | null>(null);
   const { busy, run, error, setError } = useAction(p.expired);
-  useEffect(() => { loadSearch().then((s) => setSearch(() => s), () => setError("La liste des villes n'a pas pu être chargée. Réessaie.")); }, []);
+  useEffect(() => { loadSearch().then((s) => setSearch(() => s), () => setError(t("La liste des villes n'a pas pu être chargée. Réessaie."))); }, []);
   const hits = search && q.trim() ? search(q) : [];
   const mine = (c: City) => p.cities.some((x) => x.lng === c.lng && x.lat === c.lat);
   const change = (path: string, c: City) => run(async () => {
@@ -446,35 +446,35 @@ export function Cities(p: CitiesProps) {
   });
   return (
     <>
-      <h2>{p.next ? "Tes villes" : "Villes"}</h2>
-      <p>{p.next ? "Ajoute les villes où tu veux sortir. Tu pourras les changer quand tu veux." : "Cherche une ville dans le monde entier."}</p>
+      <h2>{p.next ? t("Tes villes") : t("Villes")}</h2>
+      <p>{p.next ? t("Ajoute les villes où tu veux sortir. Tu pourras les changer quand tu veux.") : t("Cherche une ville dans le monde entier.")}</p>
       <form onSubmit={(e) => { e.preventDefault(); if (hits[0]) p.go(hits[0]); }}>
-        <Field label="Rechercher une ville" id="city">
-          <input id="city" type="search" value={q} onInput={(e) => setQ(e.currentTarget.value)} autocomplete="off" spellcheck={false} placeholder="Lyon, Londres, Valence Espagne" />
+        <Field label={t("Rechercher une ville")} id="city">
+          <input id="city" type="search" value={q} onInput={(e) => setQ(e.currentTarget.value)} autocomplete="off" spellcheck={false} placeholder={t("Lyon, Londres, Valence Espagne")} />
         </Field>
       </form>
       {error}
-      {q.trim() && !search && !error && <p>Chargement…</p>}
-      {q.trim() && search && !hits.length && <p class="none">Aucune ville trouvée. Essaie avec moins de lettres.</p>}
+      {q.trim() && !search && !error && <p>{t("Chargement…")}</p>}
+      {q.trim() && search && !hits.length && <p class="none">{t("Aucune ville trouvée. Essaie avec moins de lettres.")}</p>}
       <ul class="cities" aria-live="polite">{hits.map((c) => (
         <li key={`${c.lng},${c.lat}`}>
           <button class="row" onClick={() => p.go(c)}><span><strong>{c.name}</strong><small>{fullName(c)}</small></span></button>
-          {mine(c) ? <small>Ajoutée</small>
-            : <button class="link" disabled={busy} aria-label={`Ajouter ${c.name}`} onClick={() => (p.user ? change("/cities", c) : p.login())}>Ajouter</button>}
+          {mine(c) ? <small>{t("Ajoutée")}</small>
+            : <button class="link" disabled={busy} aria-label={t("Ajouter {name}", { name: c.name })} onClick={() => (p.user ? change("/cities", c) : p.login())}>{t("Ajouter")}</button>}
         </li>
       ))}</ul>
       {p.user && p.cities.length > 0 && <>
-        <h4>Mes villes</h4>
+        <h4>{t("Mes villes")}</h4>
         <ul class="cities">{p.cities.map((c) => (
           <li key={`${c.lng},${c.lat}`}>
             <button class="row" onClick={() => p.go(c)}><span><strong>{c.name}</strong><small>{countryName(c.country)}</small></span></button>
-            <button class="link" disabled={busy} aria-label={`Retirer ${c.name}`} onClick={() => change("/cities/remove", c)}>Retirer</button>
+            <button class="link" disabled={busy} aria-label={t("Retirer {name}", { name: c.name })} onClick={() => change("/cities/remove", c)}>{t("Retirer")}</button>
           </li>
         ))}</ul>
       </>}
-      {!p.user && <p class="account">Connecte-toi pour garder tes villes.</p>}
-      <p class="account"><small>Liste des villes : <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>.</small></p>
-      {p.next && <button class="primary" onClick={p.next}>{p.cities.length ? "Continuer" : "Passer"}</button>}
+      {!p.user && <p class="account">{t("Connecte-toi pour garder tes villes.")}</p>}
+      <p class="account"><small>{t("Liste des villes :")} <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>.</small></p>
+      {p.next && <button class="primary" onClick={p.next}>{p.cities.length ? t("Continuer") : t("Passer")}</button>}
     </>
   );
 }

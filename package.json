@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@fontsource-variable/gabarito": "^6.0.0",
+    "@mapbox/mapbox-gl-rtl-text": "^0.2.3",
     "@rapideditor/country-coder": "^6.0.0",
     "hono": "^5.0.7",
     "maplibre-gl": "^5.24.2",

@@ -40,3 +40,10 @@ npx wrangler d1 execute firecamp --remote --command "UPDATE users SET is_admin =
 - `migrations` : base de données
 
 Fond de carte : OpenFreeMap, OpenMapTiles, © contributeurs OpenStreetMap. Villes : GeoNames (CC BY 4.0) et Natural Earth.
+
+## Langues
+
+Les textes sont en français dans le code, entourés de `t("…")`. `src/web/langs/xx.json` donne la traduction de chacun.
+Après un ajout, `node scripts/textes.mjs` liste les textes et `npm test` signale ceux qui manquent. Pour une nouvelle langue :
+un fichier dans `langs/` et une ligne dans `LANGS` (`src/web/i18n.ts`). La modération reste en français, et le détail des lois existe
+en français et en anglais seulement (`shared/laws.ts`).

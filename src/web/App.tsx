@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { CATEGORIES, type Category, type City, type Flame, type FlameDetail, type Notice, type Place, type User } from "../../shared/model.ts";
 import { ApiError, api } from "./api.ts";
+import { LANGS, changeLang, lang, t } from "./i18n.ts";
 import { createMap, type Box, type WorldMap } from "./map.ts";
 import { Auth, Cities, Detail, FlameForm, FlameList, Mine, Moderation, RecoveryCode, type Draft } from "./panels.tsx";
 import { disablePush, startWorker } from "./push.ts";
@@ -105,7 +106,7 @@ export function App() {
     lng = ((((lng + 180) % 360) + 360) % 360) - 180; // le globe peut faire plusieurs tours
     try {
       const place = await api<Place | null>("GET", `/place?lng=${lng}&lat=${lat}`);
-      if (!place) setToast("La flamme doit être sur la terre ferme.");
+      if (!place) setToast(t("La flamme doit être sur la terre ferme."));
       return place && { lng, lat, place };
     } catch (e) { setToast((e as Error).message); return null; }
   };
@@ -113,7 +114,7 @@ export function App() {
   const place = async (lng: number, lat: number) => {
     if (view.at !== "placing") return;
     if (map.current!.zoom() < 11) {
-      setToast("Touche encore la carte pour choisir l'endroit précis.");
+      setToast(t("Touche encore la carte pour choisir l'endroit précis."));
       return map.current!.fly(lng, lat, map.current!.zoom() < 7 ? 9 : 13);
     }
     const draft = await lookup(lng, lat);
@@ -135,7 +136,7 @@ export function App() {
       });
     } catch (e) {
       console.error(e);
-      setToast("Ton navigateur n'arrive pas à afficher la carte. La liste reste disponible.");
+      setToast(t("Ton navigateur n'arrive pas à afficher la carte. La liste reste disponible."));
     }
     return () => map.current?.remove();
   }, []);
@@ -195,44 +196,51 @@ export function App() {
 
       <header>
         <button class="brand" onClick={close}><img src="/favicon.svg" alt="" />Firecamp</button>
+        <span class="right">
+        <label class="lang"><span aria-hidden="true">{lang.toUpperCase()}</span>
+          <select aria-label={t("Langue")} value={lang} onChange={(e) => changeLang(e.currentTarget.value)}>
+            {Object.entries(LANGS).map(([k, v]) => <option value={k} lang={k} selected={k === lang}>{v}</option>)}
+          </select>
+        </label>
         {user ? (
-          <button class="me" aria-label={`Mes flammes${pending ? `, ${pending} nouveautés` : ""}`} aria-pressed={view.at === "mine"} onClick={() => setView({ at: "mine" })}>
+          <button class="me" aria-label={t("Mes flammes") + (pending ? ` (${pending})` : "")} aria-pressed={view.at === "mine"} onClick={() => setView({ at: "mine" })}>
             {user.name[0].toUpperCase()}{pending > 0 && <b class="badge">{pending}</b>}
           </button>
-        ) : <button class="login" onClick={() => setView({ at: "auth", then: { at: "map" } })}>Connexion</button>}
+        ) : <button class="login" onClick={() => setView({ at: "auth", then: { at: "map" } })}>{t("Connexion")}</button>}
+        </span>
       </header>
 
       {view.at === "placing" ? (
         <div class="hint" role="status">
-          Touche la carte à l'endroit du rendez-vous
-          <button onClick={close}>Annuler</button>
+          {t("Touche la carte à l'endroit du rendez-vous")}
+          <button onClick={close}>{t("Annuler")}</button>
         </div>
       ) : !panel && (
         <nav class="dock">
           <button onClick={() => setView({ at: "cities" })}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5l5 5" /></svg>Villes
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5l5 5" /></svg>{t("Villes")}
           </button>
-          <button class="light" onClick={() => needUser({ at: "placing" })}><img src="/favicon.svg" alt="" />Allumer</button>
+          <button class="light" onClick={() => needUser({ at: "placing" })}><img src="/favicon.svg" alt="" />{t("Allumer")}</button>
           <button onClick={() => setView({ at: "list" })}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>Sorties
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>{t("Sorties")}
           </button>
         </nav>
       )}
 
       {panel && (
-        <aside aria-label="Détails">
-          {view.at !== "code" && <button class="close" onClick={close} aria-label="Fermer">
+        <aside aria-label={t("Détails")}>
+          {view.at !== "code" && <button class="close" onClick={close} aria-label={t("Fermer")}>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" /></svg>
           </button>}
-          {view.at === "list" && <FlameList title="Sorties par ici" flames={shown} open={open}
-            empty={!loaded || offline ? "" : flames.length ? "Aucune flamme avec ces filtres." : "Aucune flamme par ici pour l'instant. Allume la première !"}>
+          {view.at === "list" && <FlameList title={t("Sorties par ici")} flames={shown} open={open}
+            empty={!loaded || offline ? "" : flames.length ? t("Aucune flamme avec ces filtres.") : t("Aucune flamme par ici pour l'instant. Allume la première !")}>
             <div class="filters">
-              <select id="f-date" aria-label="Date" value={date} onChange={(e) => setDate(e.currentTarget.value as DateFilter)}>
-                {Object.entries(DATES).map(([k, v]) => <option value={k}>{v}</option>)}
+              <select id="f-date" aria-label={t("Date")} value={date} onChange={(e) => setDate(e.currentTarget.value as DateFilter)}>
+                {Object.entries(DATES).map(([k, v]) => <option value={k}>{t(v)}</option>)}
               </select>
-              <select id="f-cat" aria-label="Catégorie" value={category} onChange={(e) => setCategory(e.currentTarget.value as Category | "all")}>
-                <option value="all">Toutes les envies</option>
-                {Object.entries(CATEGORIES).map(([k, v]) => <option value={k}>{v}</option>)}
+              <select id="f-cat" aria-label={t("Catégorie")} value={category} onChange={(e) => setCategory(e.currentTarget.value as Category | "all")}>
+                <option value="all">{t("Toutes les envies")}</option>
+                {Object.entries(CATEGORIES).map(([k, v]) => <option value={k}>{t(v)}</option>)}
               </select>
             </div>
           </FlameList>}
@@ -264,18 +272,18 @@ export function App() {
                 const to = await lookup(f.lng, f.lat);
                 if (to) setView({ at: "form", draft: { ...f, ...to } });
               }}
-              gone={() => { close(); refresh(); setToast("Flamme éteinte."); }}
+              gone={() => { close(); refresh(); setToast(t("Flamme éteinte.")); }}
               changed={refresh} expired={expired} toast={setToast} />
           )}
           {view.at === "form" && (
             <FlameForm draft={view.draft} expired={expired} cancel={() => (editing ? open(editing) : close())}
-              saved={async (id) => { await refresh(); open(id); setToast(editing ? "Modifications enregistrées." : "Ta flamme est allumée !"); }} />
+              saved={async (id) => { await refresh(); open(id); setToast(editing ? t("Modifications enregistrées.") : t("Ta flamme est allumée !")); }} />
           )}
         </aside>
       )}
 
       <div class="toasts" role="status">
-        {offline && <p>Connexion perdue. Nouvelle tentative en cours…</p>}
+        {offline && <p>{t("Connexion perdue. Nouvelle tentative en cours…")}</p>}
         {toast && <p>{toast}</p>}
       </div>
     </>

@@ -1,10 +1,14 @@
 import type { City } from "../../shared/model.ts";
+import { lang } from "./i18n.ts";
 
 export type Row = [name: string, country: string, people: number, lng: number, lat: number, state: string, others: string];
 export type Hit = City & { state: string };
 
-const countries = new Intl.DisplayNames("fr", { type: "region" });
-export const countryName = (code: string) => { try { return countries.of(code) ?? code; } catch { return code; } };
+const names = new Map<string, Intl.DisplayNames>();
+export const countryName = (code: string, l = lang) => {
+  if (!names.has(l)) names.set(l, new Intl.DisplayNames(l, { type: "region" }));
+  try { return names.get(l)!.of(code) ?? code; } catch { return code; }
+};
 export const fullName = (c: { country: string; state?: string }) => (c.state ? `${c.state}, ` : "") + countryName(c.country);
 
 export const normalize = (s: string) =>
@@ -29,7 +33,7 @@ export function typos(a: string, b: string, max: number): number {
 export function createSearch(rows: Row[]) {
   const index = rows.map((r) => ({ r, names: [...new Set([r[0], ...r[6].split("|")].map(normalize).filter(Boolean))] }));
   const byCountry = new Map<string, string>();
-  for (const code of new Set(rows.map((r) => r[1]))) byCountry.set(normalize(countryName(code)), code);
+  for (const code of new Set(rows.map((r) => r[1]))) for (const l of ["fr", "en", lang]) byCountry.set(normalize(countryName(code, l)), code);
   for (const [k, v] of [["usa", "US"], ["etats unis", "US"], ["uk", "GB"], ["angleterre", "GB"]]) byCountry.set(k, v);
   const hit = ([name, country, , lng, lat, state]: Row): Hit => ({ name, country, lng, lat, state });
 

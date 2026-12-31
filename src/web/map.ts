@@ -1,5 +1,7 @@
 import maplibregl, { type StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import rtl from "@mapbox/mapbox-gl-rtl-text/mapbox-gl-rtl-text.min.js?url";
+import { lang, t } from "./i18n.ts";
 import type { Flame } from "../../shared/model.ts";
 
 const FLAME = `<span class="glow"></span><svg viewBox="0 0 40 50" aria-hidden="true">
@@ -10,18 +12,19 @@ const FLAME = `<span class="glow"></span><svg viewBox="0 0 40 50" aria-hidden="t
 
 const FONT = ["Noto Sans Regular"];
 const width = (a: number, b: number): any => ["interpolate", ["exponential", 1.5], ["zoom"], 11, a, 17, b];
-const name: any = ["coalesce", ["get", "name:fr"], ["get", "name"]];
-
-// « 10e Arrondissement » devient « 10e ».
-const cut: any = ["index-of", " Arrondissement", name];
-const short: any = ["case", [">", cut, 0], ["slice", name, 0, cut], name];
 const NAVY = "#17305c", CREAM = "#fff3d6";
 const isClass = (...names: string[]): any => ["in", ["get", "class"], ["literal", names]];
 const label = (color = NAVY) => ({ "text-color": color, "text-halo-color": CREAM, "text-halo-width": 1.6 });
 
 // Fond OpenFreeMap (données OpenStreetMap). De loin, les pays sont colorés comme sur un globe d'école ;
 // ces couleurs s'effacent en approchant pour laisser place au plan de la ville.
-const style: StyleSpecification = {
+function style(): StyleSpecification {
+  // MapLibre dessine mal l'écriture hindi : la carte est alors en anglais.
+  const name: any = ["coalesce", ...(lang === "hi" ? [] : [["get", `name:${lang}`]]), ...(lang === "zh" ? [["get", "name:zh-Hans"]] : []), ...(lang === "fr" ? [] : [["get", "name:en"]]), ["get", "name"]];
+  // « 10e Arrondissement » devient « 10e ».
+  const cut: any = ["index-of", " Arrondissement", name];
+  const short: any = ["case", [">", cut, 0], ["slice", name, 0, cut], name];
+  return {
   version: 8,
   projection: { type: "globe" },
   glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
@@ -52,7 +55,8 @@ const style: StyleSpecification = {
     // Pas de noms sur le globe vu de loin.
     { id: "country", type: "symbol", source: "osm", "source-layer": "place", filter: isClass("country"), minzoom: 2.6, maxzoom: 6, layout: { "text-field": name, "text-font": FONT, "text-size": 14, "text-max-width": 7, "text-padding": 14, "symbol-sort-key": ["get", "rank"] }, paint: label() },
   ],
-};
+  };
+}
 
 export type Box = { w: number; s: number; e: number; n: number } | null;
 const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
@@ -70,9 +74,15 @@ export type WorldMap = ReturnType<typeof createMap>;
 
 export function createMap(container: HTMLElement, on: { flame(id: string): void; point(lng: number, lat: number): void; move(box: Box): void }) {
   const saved = savedView();
+  // Sans cette extension (chargée au besoin), l'arabe et l'hébreu s'affichent à l'envers.
+  if (maplibregl.getRTLTextPluginStatus() === "unavailable") maplibregl.setRTLTextPlugin(new URL(rtl, location.href).href, true).catch(console.error);
   const map = new maplibregl.Map({
-    container, style, ...(saved ?? { center: [10, 25], zoom: innerWidth < 760 ? 1.15 : 2 }),
+    container, style: style(), ...(saved ?? { center: [10, 25], zoom: innerWidth < 760 ? 1.15 : 2 }),
     minZoom: 0.8, maxZoom: 18, dragRotate: false, pitchWithRotate: false, attributionControl: false,
+    locale: {
+      "NavigationControl.ZoomIn": t("Zoomer"), "NavigationControl.ZoomOut": t("Dézoomer"),
+      "GeolocateControl.FindMyLocation": t("Me localiser"), "AttributionControl.ToggleAttribution": t("Crédits de la carte"),
+    },
   });
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
@@ -161,7 +171,7 @@ export function createMap(container: HTMLElement, on: { flame(id: string): void;
       }
       m.marker.setLngLat([f.lng, f.lat]);
       m.label.textContent = many ? String(list.length) : f.title;
-      m.el.setAttribute("aria-label", many ? `${list.length} flammes, zoomer` : `${f.title}, ${f.taken} sur ${f.places} places prises`);
+      m.el.setAttribute("aria-label", many ? `${t("Zoomer")} (${list.length})` : `${f.title}, ${t("places prises : {n} sur {total}", { n: f.taken, total: f.places })}`);
       // Le feu grandit quand les gens rejoignent.
       m.el.style.setProperty("--size", String(many ? 1.4 : 0.8 + 0.6 * (f.taken / f.places)));
       m.el.classList.toggle("selected", f.id === selected);

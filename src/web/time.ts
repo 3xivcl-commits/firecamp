@@ -1,9 +1,11 @@
+import { lang, t } from "./i18n.ts";
+
 // Tout s'affiche et se saisit à l'heure du lieu de l'événement, où que soit le visiteur.
 const cache = new Map<string, ReturnType<typeof formats>>();
 const formats = (tz: string) => ({
   local: new Intl.DateTimeFormat("sv-SE", { timeZone: tz, dateStyle: "short", timeStyle: "medium" }),
-  day: new Intl.DateTimeFormat("fr-FR", { timeZone: tz, weekday: "long", day: "numeric", month: "long" }),
-  hour: new Intl.DateTimeFormat("fr-FR", { timeZone: tz, hour: "2-digit", minute: "2-digit" }),
+  day: new Intl.DateTimeFormat(lang, { calendar: "gregory", timeZone: tz, weekday: "long", day: "numeric", month: "long" }),
+  hour: new Intl.DateTimeFormat(lang, { timeZone: tz, hour: "2-digit", minute: "2-digit" }),
 });
 const at = (tz: string) => cache.get(tz) ?? cache.set(tz, formats(tz)).get(tz)!;
 
@@ -23,14 +25,14 @@ export function fromInput(value: string, tz: string): number {
 export const dayKey = (ms: number, tz: string) => at(tz).local.format(ms).slice(0, 10);
 
 export function dayLabel(ms: number, tz = HERE, now = Date.now()) {
-  if (dayKey(ms, tz) === dayKey(now, tz)) return "Aujourd'hui";
-  if (dayKey(ms, tz) === dayKey(now + DAY, tz)) return "Demain";
+  if (dayKey(ms, tz) === dayKey(now, tz)) return t("Aujourd'hui");
+  if (dayKey(ms, tz) === dayKey(now + DAY, tz)) return t("Demain");
   const s = at(tz).day.format(ms);
   return s[0].toUpperCase() + s.slice(1);
 }
 export const hour = (ms: number, tz = HERE) => at(tz).hour.format(ms);
 export const when = (f: { starts_at: number; ends_at: number; tz: string }) =>
-  `${dayLabel(f.starts_at, f.tz)}, ${hour(f.starts_at, f.tz)} à ${hour(f.ends_at, f.tz)}`;
+  t("{day}, {start} à {end}", { day: dayLabel(f.starts_at, f.tz), start: hour(f.starts_at, f.tz), end: hour(f.ends_at, f.tz) });
 
 /** Vrai si l'horloge du lieu n'est pas celle du visiteur à ce moment-là. */
 export const elsewhere = (ms: number, tz: string) => toInput(ms, tz) !== toInput(ms, HERE);
